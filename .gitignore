@@ -1,0 +1,24 @@
+# secrets
+.env
+*.key
+
+# data: raw and derived files are re-downloadable / may carry reuse restrictions
+data/raw/
+data/processed/
+data/cache/
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# node
+node_modules/
+dist/
+
+# local customer uploads
+data/customers/
+
+# local backups of earlier versions
+archive/
