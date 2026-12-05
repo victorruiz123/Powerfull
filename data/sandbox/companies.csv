@@ -1,0 +1,13 @@
+company_id,company_name,sector,cluster_id,feeder_id,latitude,longitude,employees,operating_model,base_load_kw,peak_load_kw,priority
+C001,Northline Foods,Food processing,CL-A,F-01,59.3321,18.061,86,two_shift,68,540,high
+C002,Bergström Cold Storage,Cold storage,CL-A,F-01,59.333,18.0632,22,24x7,125,410,critical
+C003,Mälardal Packaging,Packaging,CL-A,F-01,59.3342,18.0594,54,day_shift,42,360,medium
+C004,VoltEdge Components,Electronics assembly,CL-B,F-02,59.3398,18.074,118,day_shift,58,620,high
+C005,Sundby Printworks,Commercial printing,CL-B,F-02,59.3404,18.0716,31,day_shift,28,280,low
+C006,Arken Water Treatment,Water treatment,CL-B,F-02,59.3385,18.0761,17,24x7,92,300,critical
+C007,Luma Ceramics,Ceramics,CL-C,F-03,59.347,18.089,43,two_shift,35,470,medium
+C008,Kvarnberg Timber,Wood products,CL-C,F-03,59.3458,18.0914,67,day_shift,46,520,high
+C009,Frostbyte Data Services,Data services,CL-C,F-03,59.3484,18.0867,29,24x7,185,360,critical
+C010,Österport Logistics,Logistics,CL-D,F-04,59.3551,18.1042,74,two_shift,55,430,high
+C011,GreenLoop Recycling,Recycling,CL-D,F-04,59.354,18.1016,38,day_shift,38,390,medium
+C012,Hammarby Glassworks,Glass manufacturing,CL-D,F-04,59.3562,18.106,92,24x7,110,760,critical

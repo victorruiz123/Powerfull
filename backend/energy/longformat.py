@@ -81,8 +81,8 @@ def pivot(table: tables.Table) -> tuple[tables.Table, str | None]:
 
     frame = pd.DataFrame(wide, dtype=str)
     note = (
-        f"Filen har en rad per mätare och tidpunkt. De {len(meters)} mätarna i kolumnen ”{meter}” "
-        "har lagts i varsin kolumn."
+        f"The file has one row per meter and time. The {len(meters)} meters in the column “{meter}” "
+        "have each been put in their own column."
     )
     changed = replace(table, names=list(frame.columns), unit_row=[""] * frame.shape[1], rows=frame)
     return changed, note

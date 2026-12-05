@@ -1,4 +1,4 @@
-﻿Tidpunkt;Total förbrukning (kW);Kompressor A (kW);Kompressor B (kW);Frånluftsfläkt B (kW);Värmepump A (kW);Press K (kW);Press I (kW)
+﻿Timestamp;Total consumption (kW);Compressor A (kW);Compressor B (kW);Exhaust fan B (kW);Heat pump A (kW);Press K (kW);Press I (kW)
 2025-05-22 15:00;86,9;0,0;0,0;31,8;0,9;39,1;5,4
 2025-05-22 16:00;58,4;0,0;0,0;31,8;0,9;26,4;5,6
 2025-05-22 17:00;51,1;0,0;0,0;32,1;0,9;23,3;6,2

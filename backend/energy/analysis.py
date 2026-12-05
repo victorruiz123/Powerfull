@@ -13,7 +13,7 @@ from .quality import number
 BASES = ("max", "top3")
 WINDOWS = ("all", "weekdays_6_22")
 FULL_MONTH_DAYS = 20
-WEEKDAYS = ["måndag", "tisdag", "onsdag", "torsdag", "fredag", "lördag", "söndag"]
+WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
 @dataclass
@@ -26,9 +26,9 @@ class Tariff:
 
     def __post_init__(self):
         if self.basis not in BASES or self.window not in WINDOWS:
-            raise ValueError("Okänd inställning för effektavgiften")
+            raise ValueError("Unknown power fee setting")
         if not 0 <= self.fee <= 10_000:
-            raise ValueError("Effektavgiften måste vara mellan 0 och 10 000 kr per kW och månad")
+            raise ValueError("The power fee must be between SEK 0 and 10,000 per kW and month")
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -161,7 +161,7 @@ def overview(data: Imported, tariff: Tariff) -> dict:
     rows = monthly(total, tariff)
     stats = measurement_stats(data)
     if not rows:
-        raise ValueError("Det finns inga timmar i datan som effektavgiften räknas på")
+        raise ValueError("The data has no hours that the power fee counts")
     weekday = valid.index.day_of_week < 5
     profile = {
         name: [None if pd.isna(v) else float(v) for v in valid[mask].groupby(valid[mask].index.hour).median().reindex(range(24))]
@@ -173,6 +173,13 @@ def overview(data: Imported, tariff: Tariff) -> dict:
     machines = [c for c in frame.columns if c != data.total_column]
     # "At peak" means the five highest hours of every month, where the fee is decided.
     peak_hours = ranked.groupby(ranked.index.strftime("%Y-%m")).head(5).index
+
+    # the highest counted hour of every day
+    billable = counted(total, tariff)
+    daily = [
+        {"date": moment.date().isoformat(), "time": moment.isoformat(), "kw": float(billable[moment])}
+        for moment in billable.groupby(billable.index.normalize()).idxmax()
+    ]
 
     seen_days: set = set()
     top_hours = []
@@ -206,6 +213,7 @@ def overview(data: Imported, tariff: Tariff) -> dict:
         "interval_minutes": data.interval_minutes,
         "base_kw": float(valid.quantile(0.05)),
         "months": rows,
+        "daily": daily,
         "annual_fee_sek": per_year(rows, [r["fee_sek"] for r in rows]),
         "full_months": sum(not r["partial"] for r in rows),
         "profile": profile,
@@ -233,47 +241,47 @@ def observations(overview: dict, levels: list[dict]) -> list[dict]:
         out.append({"id": f"D{len(out) + 1}", "text": text, "machine": machine})
 
     peak = datetime.fromisoformat(overview["peak_time"])
-    add(f"Högsta timmen var {number(overview['peak_kw'])} kW, {WEEKDAYS[peak.weekday()]} {peak:%Y-%m-%d} kl. {peak:%H:%M}.")
-    add(f"Grundlasten (de 5 % lägsta timmarna) är cirka {number(overview['base_kw'])} kW.")
+    add(f"The highest hour was {number(overview['peak_kw'])} kW, {WEEKDAYS[peak.weekday()]} {peak:%Y-%m-%d} at {peak:%H:%M}.")
+    add(f"The base load (the lowest 5% of hours) is about {number(overview['base_kw'])} kW.")
 
     weekday = overview["profile"]["weekday"]
     known = [(value, hour) for hour, value in enumerate(weekday) if value is not None]
     if known:
         high, high_hour = max(known)
         low, low_hour = min(known)
-        add(f"En vanlig vardag är effekten högst kl. {high_hour:02d} (cirka {number(high)} kW) och lägst kl. "
-            f"{low_hour:02d} (cirka {number(low)} kW).")
+        add(f"On an ordinary weekday power is highest at {high_hour:02d}:00 (about {number(high)} kW) and lowest at "
+            f"{low_hour:02d}:00 (about {number(low)} kW).")
         steps = [(weekday[h] - weekday[h - 1], h) for h in range(1, 24) if weekday[h] is not None and weekday[h - 1] is not None]
         if steps and max(steps)[0] > 0.1 * high:
             rise, hour = max(steps)
-            add(f"Den största ökningen en vanlig vardag sker mellan kl. {hour - 1:02d} och {hour:02d}: +{number(rise)} kW.")
+            add(f"The biggest rise on an ordinary weekday is between {hour - 1:02d}:00 and {hour:02d}:00: +{number(rise)} kW.")
     weekend = [v for v in overview["profile"]["weekend"] if v is not None]
     if weekend:
-        add(f"En vanlig helgdag ligger effekten kring {number(float(np.median(weekend)))} kW.")
+        add(f"On an ordinary weekend day power is around {number(float(np.median(weekend)))} kW.")
 
     by_hour = overview["peak_hours_of_day"]
     total = sum(by_hour)
     if total:
         first = max(range(24), key=lambda h: sum(by_hour[(h + i) % 24] for i in range(3)))
         inside = sum(by_hour[(first + i) % 24] for i in range(3))
-        add(f"{inside} av de {total} högsta timmarna ligger mellan kl. {first:02d} och {(first + 3) % 24:02d}.")
+        add(f"{inside} of the {total} highest hours are between {first:02d}:00 and {(first + 3) % 24:02d}:00.")
         spread = ", ".join(f"{WEEKDAYS[d]} {n}" for d, n in enumerate(overview["peak_weekdays"]) if n)
-        add(f"De {total} högsta timmarna per veckodag: {spread}.")
+        add(f"The {total} highest hours by weekday: {spread}.")
 
     months = overview["months"]
     if len(months) > 1:
         lowest = min(months, key=lambda m: m["peak_kw"])
         highest = max(months, key=lambda m: m["peak_kw"])
-        add(f"Månadstopparna går från {number(lowest['peak_kw'])} kW ({lowest['month']}) till "
+        add(f"Monthly peaks range from {number(lowest['peak_kw'])} kW ({lowest['month']}) to "
             f"{number(highest['peak_kw'])} kW ({highest['month']}).")
     ten = next((level for level in levels if level["cut_pct"] == 10), None)
     if ten:
-        add(f"Att hålla alla månadstoppar 10 % lägre (cirka {number(ten['kw_cut'])} kW) kräver att ungefär "
-            f"{number(ten['hours_per_month'])} timmar i månaden hanteras, längst {ten['longest_run_h']} timmar i sträck.")
+        add(f"Keeping every monthly peak 10% lower (about {number(ten['kw_cut'])} kW) means handling roughly "
+            f"{number(ten['hours_per_month'])} hours a month, at most {ten['longest_run_h']} hours in a row.")
 
     for machine in overview["machines"]:
-        add(f"Mätaren {machine['name']} drar i snitt {number(machine['mean_kw'])} kW, som mest "
-            f"{number(machine['max_kw'])} kW och {number(machine['at_peak_kw'])} kW när topparna inträffar.", machine["name"])
+        add(f"The meter {machine['name']} draws {number(machine['mean_kw'])} kW on average, at most "
+            f"{number(machine['max_kw'])} kW, and {number(machine['at_peak_kw'])} kW when the peaks happen.", machine["name"])
     return out
 
 
@@ -293,6 +301,8 @@ def apply(frame: pd.DataFrame, total_column: str, measures: list[dict]) -> tuple
     A measure with a measured column uses that machine's real readings. Otherwise it
     assumes the stated kW is running in every blocked hour. A moved load never draws
     more than its own maximum, so what does not fit in the new hours stays where it was.
+    With "keep_kw" that much keeps running (holding heat, a lowest charging power) and
+    only what is above it is moved or removed.
     """
     work = frame.copy()
     hours = work.index.hour.to_numpy()
@@ -313,6 +323,8 @@ def apply(frame: pd.DataFrame, total_column: str, measures: list[dict]) -> tuple
                 load = load.clip(upper=measure["kw"])
         else:
             load = pd.Series(float(measure["kw"]), index=work.index)
+        if measure.get("keep_kw"):
+            load = (load - measure["keep_kw"]).clip(lower=0)
         taken = load.where(block, 0.0).clip(upper=total.fillna(0).clip(lower=0))
         added = pd.Series(0.0, index=work.index)
 
@@ -371,15 +383,27 @@ def evaluate(data: Imported, tariff: Tariff, measures: list[dict]) -> dict:
         return [None if pd.isna(v) else float(v) for v in series.reindex(day)]
 
     days = max(1, len(set(before_total.dropna().index.date)))
+
+    # A fee set by the worst hours forgives nothing: the same, but with each month's highest day left as it was.
+    forgotten = after_total.copy()
+    dates = forgotten.index.normalize()
+    billed = counted(before_total, tariff)
+    for _, month in billed.groupby(billed.index.strftime("%Y-%m")):
+        same_day = dates == month.idxmax().normalize()
+        forgotten[same_day] = before_total[same_day]
+    missed = [b["fee_sek"] - f["fee_sek"] for b, f in zip(before, monthly(forgotten, tariff))]
+
     return {
         "annual_saving_sek": per_year(before, savings),
+        "annual_saving_missed_sek": per_year(before, missed),
         "avg_peak_cut_kw": float(np.mean(cuts)),
         "kwh_moved_per_year": energy["moved"] * 365 / days,
         "kwh_removed_per_year": energy["removed"] * 365 / days,
         # Share of the load that fits in the hours it is meant to move to.
         "fit_share": energy["moved"] / energy["to_move"] if energy["to_move"] else 1.0,
         "months": [
-            {"month": b["month"], "partial": b["partial"], "before_kw": b["billed_kw"], "after_kw": a["billed_kw"], "saving_sek": s}
+            {"month": b["month"], "partial": b["partial"], "before_kw": b["billed_kw"], "after_kw": a["billed_kw"], "saving_sek": s,
+             "before_peak_kw": b["peak_kw"], "after_peak_kw": a["peak_kw"]}
             for b, a, s in zip(before, after, savings)
         ],
         "peak_day": {"date": worst.date().isoformat(), "before": values(before_total), "after": values(after_total)},

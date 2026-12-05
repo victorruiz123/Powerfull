@@ -45,25 +45,25 @@ def to_kw(values: pd.Series, unit: str, minutes: pd.Series) -> pd.Series:
     return values * _ENERGY_SCALE[unit] * 60.0 / minutes
 
 
-# (key, Swedish name, pattern, always). With always=False the rule only applies when
+# (key, description, pattern, always). With always=False the rule only applies when
 # the column name has no power or energy unit.
 _EXCLUSIONS = (
-    ("counter", "en tidräknare, till exempel sekunder sedan midnatt",
+    ("counter", "a time counter, such as seconds since midnight",
      r"\bnsm\b|(second|minute|sekund|minut)\w* (since|from|after|sedan|efter|från) (midni\w*|midnatt)|\bmidnight\b|\bmidnatt\b|\bepoch\b|\bunix\b|time ?stamp|tidsstämpel", True),
-    ("reactive", "reaktiv effekt eller energi", r"reactiv|reaktiv|[km]var(h)?\b|\bvarh\b|blind ?(effekt|energi)", True),
-    ("apparent", "skenbar effekt", r"apparent|skenbar|\b[km]va(h)?\b", True),
-    ("power_factor", "effektfaktor", r"power ?factor|effekt ?faktor|cos ?(phi|fi|φ)|\bcos\b|\bpf\b|tan ?(phi|fi|φ)", True),
-    ("emissions", "koldioxidutsläpp", r"\bco ?2|\btco2|koldioxid|utsläpp|emission|carbon|\bghg\b|klimatpåverkan", True),
-    ("temperature", "temperatur", r"temperatur|\btemp\b|°c|celsius|\bgrader\b", True),
-    ("weather", "väderdata", r"humidity|luftfukt|\bwind\b|\bvind\b|nederbörd|precipitation|väder|weather|irradian|solinstrål", True),
-    ("production", "egen elproduktion eller export till nätet",
+    ("reactive", "reactive power or energy", r"reactiv|reaktiv|[km]var(h)?\b|\bvarh\b|blind ?(effekt|energi)", True),
+    ("apparent", "apparent power", r"apparent|skenbar|\b[km]va(h)?\b", True),
+    ("power_factor", "power factor", r"power ?factor|effekt ?faktor|cos ?(phi|fi|φ)|\bcos\b|\bpf\b|tan ?(phi|fi|φ)", True),
+    ("emissions", "carbon dioxide emissions", r"\bco ?2|\btco2|koldioxid|utsläpp|emission|carbon|\bghg\b|klimatpåverkan", True),
+    ("temperature", "temperature", r"temperatur|\btemp\b|°c|celsius|\bgrader\b", True),
+    ("weather", "weather data", r"humidity|luftfukt|\bwind\b|\bvind\b|nederbörd|precipitation|väder|weather|irradian|solinstrål", True),
+    ("production", "your own generation or export to the grid",
      r"solel|solcell|solprod|solar|\bsol\b|\bpv\b|export|inmatning|inmatad|generation|generated|elproduktion", True),
-    ("price", "pris eller kostnad", r"pris|price|kostnad|\bcost|belopp|amount|\bsek\b|\beur\b|\busd\b|\bkr\b|\böre\b|tariff|avgift", False),
-    ("electrical", "spänning, strömstyrka eller frekvens", r"volt|spänning|\bström\b|\bcurrent\b|ampere|\bamps?\b|frekvens|frequency|\bhz\b", False),
-    ("identifier", "ett id-nummer", r"\bid\b|anläggnings ?(id|nr|nummer)|mätpunkt|mätar ?(id|nr|nummer)|meter ?(id|no|number)|serial|serienummer|\bgsrn\b|\bean\b|kund ?(id|nr|nummer)", False),
-    ("status", "status eller kategori", r"status|kvalitet|quality|load ?type|\btype\b|\btyp\b|flag|kommentar|comment", False),
-    ("ratio", "andel eller procent", r"%|percent|procent|\bandel\b|\bratio\b|verkningsgrad|utnyttjande", False),
-    ("quantity", "en annan storhet (antal, volym, tryck …)",
+    ("price", "a price or cost", r"pris|price|kostnad|\bcost|belopp|amount|\bsek\b|\beur\b|\busd\b|\bkr\b|\böre\b|tariff|avgift", False),
+    ("electrical", "voltage, current or frequency", r"volt|spänning|\bström\b|\bcurrent\b|ampere|\bamps?\b|frekvens|frequency|\bhz\b", False),
+    ("identifier", "an id number", r"\bid\b|anläggnings ?(id|nr|nummer)|mätpunkt|mätar ?(id|nr|nummer)|meter ?(id|no|number)|serial|serienummer|\bgsrn\b|\bean\b|kund ?(id|nr|nummer)", False),
+    ("status", "a status or category", r"status|kvalitet|quality|load ?type|\btype\b|\btyp\b|flag|kommentar|comment", False),
+    ("ratio", "a share or percentage", r"%|percent|procent|\bandel\b|\bratio\b|verkningsgrad|utnyttjande", False),
+    ("quantity", "another quantity (count, volume, pressure …)",
      r"\bantal\b|\bcount\b|styck|tonnage|\bm3\b|volym|volume|flöde|\bflow\b|\btryck\b|pressure|\brpm\b|varvtal|drifttid|runtime", False),
 )
 _CALENDAR = re.compile(
@@ -82,13 +82,13 @@ def _words(name: str) -> str:
 
 
 def excluded_by_name(name: str, unit: str | None) -> tuple[str, str] | None:
-    """(category, Swedish description) if the name says this is not electricity consumption."""
+    """(category, description) if the name says this is not electricity consumption."""
     words = _words(name)
     for key, label, pattern, always in _EXCLUSIONS:
         if (always or unit is None) and re.search(pattern, words):
             return key, label
     if unit is None and _CALENDAR.fullmatch(words):
-        return "calendar", "en kalenderuppgift"
+        return "calendar", "a calendar field"
     return None
 
 
@@ -106,10 +106,10 @@ def excluded_by_values(values: pd.Series, stamps: pd.Series, unit: str | None) -
         )
         for clock in clocks:
             if (np.abs(present.to_numpy() - clock.to_numpy(dtype=float)) < 0.5).mean() >= 0.95:
-                return "counter", "en tidräknare (värdena följer klockan eller kalendern)"
+                return "counter", "a time counter (the values follow the clock or calendar)"
     steps = present.diff().dropna()
     if (steps >= -1e-9).mean() >= 0.995 and present.iloc[-1] > present.iloc[0] and present.nunique() > 50:
-        return "register", "en mätarställning som bara ökar, inte förbrukning per mätperiod"
+        return "register", "a running meter reading that only goes up, not use per period"
     return None
 
 

@@ -8,7 +8,7 @@ from energy import ai
 from energy.api import create_app
 from energy.project import Project
 
-from conftest import answered, gemini, make_csv, measure
+from conftest import answered, gemini, make_csv, measure, own_calls
 
 OCTET = {"Content-Type": "application/octet-stream"}
 QUESTIONS = {"intro": "Toppar kl 7.", "questions": [{"question": "Vad startar kl 7?", "why": "w", "example": "e"}]}
@@ -45,7 +45,7 @@ def test_nothing_is_analysed_before_the_user_confirms(tmp_path):
     assert reading["mapping"]["total_column"] == "Total (kW)" and reading["preview"][0]["kw"] == 50
     for path, body in (("/api/questions", {}), ("/api/plan", {"answers": {}}), ("/api/select", {"selected": []})):
         response = app.post(path, json=body)
-        assert response.status_code == 422 and "godkänn" in response.json()["detail"]
+        assert response.status_code == 422 and "approve" in response.json()["detail"]
 
     assert confirm(app, "mars").status_code == 422
     state = confirm(app).json()
@@ -56,7 +56,7 @@ def test_nothing_is_analysed_before_the_user_confirms(tmp_path):
 def test_a_file_with_open_questions_cannot_be_confirmed(tmp_path):
     app = client(tmp_path)
     data = upload(app, make_csv().replace(b" (kW)", b"")).json()["data"]
-    assert not data["combined"]["ready"] and data["combined"]["stats"] is None and "enhet" in data["combined"]["questions"][0]
+    assert not data["combined"]["ready"] and data["combined"]["stats"] is None and "unit" in data["combined"]["questions"][0]
     assert confirm(app).status_code == 422
     data = app.post("/api/files/1/mapping", json={"unit": "kW", "machines": ["Ugn"]}).json()["data"]
     assert data["combined"]["ready"] and data["files"][0]["reading"]["mapping"]["machines"] == ["Ugn"]
@@ -73,10 +73,10 @@ def test_money_is_labelled_as_an_assumption_until_it_is_not(tmp_path):
     app = client(tmp_path)
     upload(app)
     state = confirm(app, "other").json()
-    assert "Hypotetiskt svenskt scenario" in state["assumptions"][0] and "antagande" in state["assumptions"][1]
-    assert "97 kr" in state["assumptions"][1] and "Ellevio" in state["assumptions"][1]
+    assert "Hypothetical Swedish scenario" in state["assumptions"][0] and "assumption" in state["assumptions"][1]
+    assert "SEK 97" in state["assumptions"][1] and "Ellevio" in state["assumptions"][1]
     state = app.post("/api/tariff", json={"fee": 120, "basis": "max", "window": "all"}).json()
-    assert "120 kr" in state["assumptions"][1] and "Ellevio" not in state["assumptions"][1]
+    assert "SEK 120" in state["assumptions"][1] and "Ellevio" not in state["assumptions"][1]
     app.post("/api/tariff", json={"fee": 120, "basis": "max", "window": "all", "own": True})
     state = confirm(app, "se").json()
     assert state["assumptions"] == []
@@ -100,10 +100,10 @@ def test_full_flow_with_ai(tmp_path):
     assert alone > 0 and plan["combined"]["annual_saving_sek"] == pytest.approx(alone)
     # every measure shows what it rests on, here the oven's own meter
     evidence = plan["measures"][0]["evidence"]
-    assert evidence and "Mätaren Ugn (kW)" in plan["sources"][evidence[0]]["text"]
-    assert "Ugnen startar." in seen[1]["body"]["input"] and "OBSERVATIONER" in seen[1]["body"]["input"]
+    assert evidence and "The meter Ugn (kW)" in plan["sources"][evidence[0]]["text"]
+    assert "Ugnen startar." in own_calls(seen)[1]["body"]["input"] and "OBSERVATIONS" in own_calls(seen)[1]["body"]["input"]
     assert "vår fil" not in seen[0]["body"]["input"]  # the file name is not sent
-    assert '"anläggningens_plats": "Sverige"' in seen[0]["body"]["input"]
+    assert '"site_location": "Sweden"' in seen[0]["body"]["input"]
 
     assert app.post("/api/select", json={"selected": []}).json()["plan"]["combined"]["annual_saving_sek"] == 0
     doubled = app.post("/api/tariff", json={"fee": 194, "basis": "max", "window": "all"}).json()
@@ -136,7 +136,7 @@ def test_flow_without_ai_uses_standard_questions_and_data_only(tmp_path):
     app = client(tmp_path)
     ready(app)
     state = app.post("/api/questions", json={}).json()
-    assert not state["interview"]["ai"] and "standardfrågor" in state["interview"]["note"].lower()
+    assert not state["interview"]["ai"] and "standard questions" in state["interview"]["note"].lower()
     assert len(state["interview"]["questions"]) == 5
     state = app.post("/api/plan", json={"answers": {}}).json()
     assert state["plan"]["measures"] == [] and not state["plan"]["ai"] and state["data"]["levels"]
@@ -150,8 +150,8 @@ def test_a_failed_retry_keeps_the_previous_proposal(tmp_path):
     app.post("/api/questions", json={})
     app.post("/api/plan", json={"answers": {}})
     response = app.post("/api/plan", json={"answers": {}, "feedback": "Ugnen kan inte flyttas"})
-    assert "beräkning av förra förslaget" in seen[2]["body"]["input"] and "sänkte kostnaden" in seen[2]["body"]["input"]
-    assert response.status_code == 503 and "finns kvar" in response.json()["detail"]
+    assert "calculation of the previous proposal" in own_calls(seen)[2]["body"]["input"] and "lowered the cost" in own_calls(seen)[2]["body"]["input"]
+    assert response.status_code == 503 and "is kept" in response.json()["detail"]
     assert app.get("/api/state").json()["plan"]["summary"] == PLAN["summary"]
 
 
@@ -161,7 +161,7 @@ def test_sample_data(tmp_path):
     assert state["data"]["source"] == "sample" and state["data"]["location"] == "other" and not state["data"]["confirmed"]
     state = confirm(app, "other").json()
     assert state["data"]["overview"]["peak_kw"] == pytest.approx(543.9)
-    assert "Hypotetiskt svenskt scenario" in state["assumptions"][0]
+    assert "Hypothetical Swedish scenario" in state["assumptions"][0]
     # the company's own file replaces the example instead of mixing with it
     state = upload(app).json()
     assert state["data"]["source"] == "upload" and [f["name"] for f in state["data"]["files"]] == ["vår fil.csv"]
@@ -175,7 +175,7 @@ def test_a_changed_set_of_files_clears_old_answers(tmp_path):
     assert state["interview"] is None and not state["data"]["confirmed"]  # back to the check, to see the new file
     assert state["data"]["combined"]["ready"]
     again = upload(app).json()
-    assert len(again["data"]["files"]) == 2 and "redan uppladdad" in again["problems"][0]
+    assert len(again["data"]["files"]) == 2 and "already uploaded" in again["problems"][0]
     state = delete(app, "/api/files/1")
     assert [f["name"] for f in state["data"]["files"]] == ["anteckning.txt"]
     assert state["data"]["combined"] is None and not state["data"]["confirmed"]

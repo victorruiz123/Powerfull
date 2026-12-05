@@ -75,16 +75,16 @@ def assign(sources: list[Source]) -> dict[int, Role]:
     roles: dict[int, Role] = {}
     for source in sources:
         if source.role == "off":
-            roles[source.id] = Role("off", "Ert val: används inte.")
+            roles[source.id] = Role("off", "Your choice: not used.")
         elif not readable(source.data):
-            roles[source.id] = Role("pending", "Filen behöver kompletteras innan den kan användas.")
+            roles[source.id] = Role("pending", "The file needs more information before it can be used.")
         elif source.role:
-            roles[source.id] = Role(source.role, "Ert val.")
+            roles[source.id] = Role(source.role, "Your choice.")
 
     mains = [s for s in sources if roles.get(s.id, Role("", "")).role == "main"]
     waiting = sorted((s for s in sources if s.id not in roles), key=_rank)
     if len(sources) == 1 and waiting:
-        return {waiting[0].id: Role("main", "Enda mätfilen.")}
+        return {waiting[0].id: Role("main", "The only file with readings.")}
 
     series = [(_hourly_total(s), s) for s in mains]
     anchor = mains[0] if mains else None
@@ -93,7 +93,7 @@ def assign(sources: list[Source]) -> dict[int, Role]:
         own = _hourly_total(source)
         if anchor is None:
             anchor = source
-            roles[source.id] = Role("main", "Visar hela anläggningen." if _says_total(source) else "Utgångsfilen.")
+            roles[source.id] = Role("main", "Shows the whole site." if _says_total(source) else "The starting file.")
             series.append((own, source))
             continue
         main = pd.concat([values for values, _ in series])
@@ -102,24 +102,24 @@ def assign(sources: list[Source]) -> dict[int, Role]:
         if len(common) < 0.02 * max(len(own), 1):
             names = {_plain(s.data.total_column) for _, s in series}
             if _plain(source.data.total_column) in names:
-                roles[source.id] = Role("main", "Samma kolumn för en annan period: perioderna läggs efter varandra.")
+                roles[source.id] = Role("main", "The same column for another period: the periods are placed one after the other.")
                 series.append((own, source))
             else:
-                roles[source.id] = Role("ask", "Annan period och annat kolumnnamn än huvudfilen.")
+                roles[source.id] = Role("ask", "A different period and column name than the main file.")
             continue
         a, b = own.loc[common].to_numpy(), main.loc[common].to_numpy()
         if np.mean(np.abs(a - b) <= 0.01 * np.abs(b) + 0.05) >= 0.98:
-            roles[source.id] = Role("main", f"Samma mätvärden som {anchor.name}: överlappet räknas en gång.")
+            roles[source.id] = Role("main", f"The same readings as {anchor.name}: the overlap is counted once.")
             series.append((own, source))
         elif _says_total(anchor) and not _says_total(source):
-            roles[source.id] = Role("part", "Andra värden under samma tid, så det verkar vara en egen mätare på en del.")
+            roles[source.id] = Role("part", "Different values for the same time, so it looks like a meter on one part of the site.")
         else:
-            roles[source.id] = Role("ask", f"Andra värden än {anchor.name} under samma tid.")
+            roles[source.id] = Role("ask", f"Different values than {anchor.name} for the same time.")
             unsure_anchor = unsure_anchor or not _says_total(anchor)
 
     # If nothing says which of two different meters is the whole site, ask about both.
     if unsure_anchor and anchor is not None and not anchor.role:
-        roles[anchor.id] = Role("ask", "Det syns inte vilken fil som visar hela anläggningen.")
+        roles[anchor.id] = Role("ask", "It is not clear which file shows the whole site.")
     return roles
 
 
@@ -154,11 +154,11 @@ def combine(sources: list[Source]) -> Combined:
         state = roles[source.id].role
         if state == "pending":
             questions += [f"{source.name}: {q}" for q in source.data.questions] or [
-                f"{source.name}: välj kolumn och enhet, eller att filen inte ska användas."
+                f"{source.name}: choose a column and unit, or choose not to use the file."
             ]
         elif state == "ask":
             questions.append(
-                f"{source.name}: är det hela anläggningen, en egen mätare på en del av den, eller ska filen inte användas?"
+                f"{source.name}: is it the whole site, a meter on one part of it, or should the file not be used?"
             )
 
     mains = sorted((s for s in sources if roles[s.id].role == "main"), key=_rank)
@@ -167,7 +167,7 @@ def combine(sources: list[Source]) -> Combined:
         if len(sources) == 1 and roles[sources[0].id].role == "pending":
             return Combined(sources[0].data, roles, [])  # its own questions are shown with it
         if sources and not questions:
-            questions.append("Välj vilken fil som visar hela anläggningens förbrukning.")
+            questions.append("Choose which file shows the use of the whole site.")
         return Combined(None, roles, questions)
     if len(mains) == 1 and not parts:
         return Combined(mains[0].data, roles, questions)
@@ -184,9 +184,9 @@ def combine(sources: list[Source]) -> Combined:
             frame[_unique(title, frame.columns)] = values[column].reindex(hours).to_numpy()
 
     minutes = frame.pop(_MINUTES)
-    notes = [f"Mätdatan är hopsatt av {len(mains) + len(parts)} filer."]
+    notes = [f"The readings are put together from {len(mains) + len(parts)} files."]
     if skipped:
-        notes.append(f"{skipped} mätvärden fanns i flera filer och räknas bara en gång.")
+        notes.append(f"{skipped} readings were in several files and are counted only once.")
     used = [*mains, *parts]
     checks = quality.check(
         frame, minutes, total,

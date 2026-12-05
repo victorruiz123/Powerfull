@@ -1,8 +1,17 @@
+import { UploadCloud } from "lucide-react";
 import { useState } from "react";
-import { api, type State } from "../api";
-import type { Run } from "../App";
+import { api, type State } from "../../api";
+import type { Run } from "../../App";
 
-export default function Dropzone({ run, busy, compact }: { run: Run; busy: boolean; compact?: boolean }) {
+interface Props {
+  run: Run;
+  busy: boolean;
+  compact?: boolean;
+  /** Runs first, for example to save what has been typed. */
+  before?: () => Promise<unknown>;
+}
+
+export default function Dropzone({ run, busy, compact, before }: Props) {
   const [over, setOver] = useState(false);
 
   /** One at a time, so that one bad file does not stop the others. */
@@ -10,6 +19,7 @@ export default function Dropzone({ run, busy, compact }: { run: Run; busy: boole
     const files = Array.from(list ?? []);
     if (!files.length) return;
     run(async () => {
+      await before?.();
       let state: State | null = null;
       const failed: string[] = [];
       const problems: string[] = [];
@@ -23,7 +33,7 @@ export default function Dropzone({ run, busy, compact }: { run: Run; busy: boole
       }
       state ??= await api.state();
       return { ...state, problems: [...problems, ...failed] };
-    }, files.length > 1 ? `Läser ${files.length} filer…` : `Läser ${files[0].name}…`);
+    }, files.length > 1 ? `Reading ${files.length} files…` : `Reading ${files[0].name}…`);
   };
 
   return (
@@ -40,8 +50,9 @@ export default function Dropzone({ run, busy, compact }: { run: Run; busy: boole
         if (!busy) upload(e.dataTransfer.files);
       }}
     >
-      <strong>{compact ? "Lägg till fler filer" : "Dra hit era filer, eller klicka för att välja"}</strong>
-      <span className="small">Mätfiler, fakturor, listor, scheman, bilder eller en zip. Flera filer går bra.</span>
+      <UploadCloud aria-hidden="true" />
+      <strong>{compact ? "Add more files" : "Drop your files here, or click to choose"}</strong>
+      <span className="small">Meter files, invoices, lists, schedules, photos or a zip. Several files are fine.</span>
       <input type="file" multiple disabled={busy}
         onChange={(e) => {
           upload(e.target.files);

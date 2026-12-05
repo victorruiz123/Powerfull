@@ -62,7 +62,7 @@ def test_documents_are_grouped_and_sent_without_their_names():
     assert [len(batch) for batch in documents.batches(many)] == [3, 3, 1]
     mixed = documents.content({4: text(LIST), 5: Parsed("image", blob=b"abc", mime="image/jpeg")})
     assert [block["type"] for block in mixed] == ["text", "text", "image"] and mixed[2]["data"] == "YWJj"
-    assert documents.content({4: text("a")}) == "DOKUMENT 4:\na"
+    assert documents.content({4: text("a")}) == "DOCUMENT 4:\na"
 
 
 def upload(app, name, content):
@@ -96,7 +96,7 @@ def test_documents_ground_the_proposal_so_that_nothing_has_to_be_asked(tmp_path)
     assert app.post("/api/documents/read", json={"consent": False}).status_code == 422 and not seen
     state = app.post("/api/documents/read", json={"consent": True}).json()
     sent = seen[0]["body"]["input"]
-    assert "DOKUMENT 2" in sent and "maskinlista" not in sent and "Tidpunkt;Total" not in sent
+    assert "DOCUMENT 2" in sent and "maskinlista" not in sent and "Tidpunkt;Total" not in sent
     facts = state["data"]["facts"]
     assert [(f["id"], f["verified"], f["use"]) for f in facts] == [
         ("F2.1", True, True), ("F2.2", True, True), ("F2.3", False, False), ("F3.1", True, True)]
@@ -130,7 +130,7 @@ def test_a_failed_reading_leaves_the_documents_unread(tmp_path):
     app = TestClient(create_app(Project(tmp_path / "current"), model))
     upload(app, "m.txt", LIST.encode())
     response = app.post("/api/documents/read", json={"consent": True})
-    assert response.status_code == 503 and "gratiskvoten" in response.json()["detail"]
+    assert response.status_code == 503 and "free quota" in response.json()["detail"]
     assert app.get("/api/state").json()["data"]["unread"] == 1
 
 

@@ -1,0 +1,32 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Length 1027 >>
+stream
+BT /F1 10 Tf 15 TL 50 790 Td (INVENTED TEST INVOICE - no real grid company, business or amount) Tj T* () Tj T* (Testnet AB \(invented\)                                   Grid invoice no. TEST-2026-11) Tj T* (Customer: VoltEdge Components AB \(invented company\)) Tj T* (Site address: Testgatan 12, Kista, Stockholm, Sweden) Tj T* (Period: 2026-11-01 to 2026-11-30) Tj T* () Tj T* (Price terms) Tj T* (Power fee: SEK 89 per kW and month.) Tj T* (The power value is the average of the three highest hourly values in the month \(at most one per day\),) Tj T* (measured on weekdays 06-22.) Tj T* (Subscribed power: 640 kW) Tj T* (If the subscribed power is exceeded, SEK 150 per excess kW is charged that month.) Tj T* (Transfer fee: 8.5 öre per kWh) Tj T* (Fixed fee: SEK 1,250 per month) Tj T* () Tj T* (This period) Tj T* (Measured power value: 628.5 kW) Tj T* (Energy used: 129,734 kWh) Tj T* (Power fee: SEK 55,934) Tj T* (Transfer fee: SEK 11,027) Tj T* (Fixed fee: SEK 1,250) Tj T* (Total excluding VAT: SEK 68,212) Tj T* ET
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000000338 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+1417
+%%EOF

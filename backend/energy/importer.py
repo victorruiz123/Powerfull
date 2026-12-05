@@ -81,28 +81,28 @@ def _classify(table: tables.Table, time: timeline.Timeline) -> tuple[list[dict],
         }
         info.append(entry)
         if name == time.time_column:
-            entry.update(role="time", reason="Datum och tid")
+            entry.update(role="time", reason="Date and time")
             continue
         if name == time.clock_column:
-            entry.update(role="clock", reason="Klockslag")
+            entry.update(role="clock", reason="Time of day")
             continue
 
         filled = cells != ""
         values = tables.numbers(cells, table.comma_separated)
         named = columns.excluded_by_name(name, unit)
         if filled.mean() < 0.2 or values[filled].notna().mean() < 0.8:
-            reason = "Tom kolumn" if filled.mean() < 0.2 else "Text, inte siffror"
-            entry.update(role="text", reason=f"Utesluten: {named[1]}" if named else reason)
+            reason = "Empty column" if filled.mean() < 0.2 else "Text, not numbers"
+            entry.update(role="text", reason=f"Left out: {named[1]}" if named else reason)
             continue
         entry["range"] = [float(values.min()), float(values.max())]
         valued = columns.excluded_by_values(values.loc[order], reference.loc[order], unit)
         if values.nunique() <= 1 and not columns.score(name, unit):
-            valued = valued or ("constant", "samma värde på alla rader")
+            valued = valued or ("constant", "the same value on every row")
         found = named
         if valued and (named is None or (valued[0] in columns.HARD and named[0] not in columns.HARD)):
             found = valued
         if found:
-            entry.update(role="excluded", category=found[0], reason=f"Utesluten: {found[1]}",
+            entry.update(role="excluded", category=found[0], reason=f"Left out: {found[1]}",
                          selectable=found[0] not in columns.HARD)
             if found[0] not in columns.HARD:
                 numeric[name] = values  # the user may overrule this
@@ -120,26 +120,26 @@ def load(content: bytes, filename: str, mapping: dict | None = None, min_days: i
     wanted = {k: v for k, v in (mapping or {}).items() if k in MAPPING_KEYS and v is not None}
     for key, allowed in (("unit", UNITS), ("label", ("start", "end")), ("date_order", ("dmy", "mdy"))):
         if key in wanted and wanted[key] not in allowed:
-            raise DataError(f"Okänt värde för {key}: {wanted[key]}")
+            raise DataError(f"Unknown value for {key}: {wanted[key]}")
 
     table = tables.read(content, filename, wanted.get("sheet"))
     table, pivot_note = longformat.pivot(table)
     time = timeline.read(table.rows, wanted.get("time_column"), wanted.get("label"), wanted.get("date_order"))
     if min_days and time.start.max() - time.start.min() < pd.Timedelta(days=min_days - 1):
-        raise DataError(f"Det behövs minst {min_days} dagars tim- eller kvartsvärden. Helst 12 månader.")
+        raise DataError(f"At least {min_days} days of hourly or 15-minute readings are needed. Ideally 12 months.")
     info, numeric = _classify(table, time)
     by_name = {entry["name"]: entry for entry in info}
 
     # --- which column is the consumption? -------------------------------------------
     candidates = [n for n in numeric if by_name[n]["role"] != "excluded"]
     if not candidates and not wanted.get("total_column"):
-        raise DataError("Hittar ingen kolumn med elförbrukning i siffror.")
+        raise DataError("Found no column with electricity use in numbers.")
 
     def usable(name: str) -> str:
         if name not in by_name:
-            raise DataError(f"Kolumnen '{name}' finns inte i filen.")
+            raise DataError(f"The column '{name}' is not in the file.")
         if name not in numeric:
-            raise DataError(f"Kolumnen '{name}' kan inte användas som förbrukning. {by_name[name]['reason']}.")
+            raise DataError(f"The column '{name}' cannot be used as consumption. {by_name[name]['reason']}.")
         return name
 
     questions: list[str] = []
@@ -150,7 +150,7 @@ def load(content: bytes, filename: str, mapping: dict | None = None, min_days: i
     else:
         total = columns.choose_total({n: columns.score(n, by_name[n]["unit"]) for n in candidates})
         if total is None:
-            questions.append("Det går inte att avgöra vilken kolumn som är hela anläggningens förbrukning. Välj den.")
+            questions.append("We cannot tell which column is the use of the whole site. Choose it.")
 
     unit = wanted.get("unit")
     if total is not None:
@@ -158,11 +158,11 @@ def load(content: bytes, filename: str, mapping: dict | None = None, min_days: i
         if unit is None:
             unit = written or _preamble_unit(table.preamble)
         if unit is None:
-            questions.append("Filen säger inte vilken enhet siffrorna har. Välj enhet.")
+            questions.append("The file does not say which unit the numbers are in. Choose the unit.")
         elif written and unit != written:
-            notes.append(f"Kolumnen anger {written} men ni har valt {unit}.")
+            notes.append(f"The column says {written} but you have chosen {unit}.")
         if by_name[total]["role"] == "excluded":
-            notes.append(f"Ni har valt en kolumn som vi annars hade uteslutit. {by_name[total]['reason']}.")
+            notes.append(f"You have chosen a column we would otherwise have left out. {by_name[total]['reason']}.")
 
     if "machines" in wanted:
         machines = [usable(n) for n in wanted["machines"] if n != total]
@@ -171,7 +171,7 @@ def load(content: bytes, filename: str, mapping: dict | None = None, min_days: i
         machines = [n for n in candidates if n != total and by_name[n]["unit"] and not columns.is_total_name(n)] if total else []
 
     if time.date_order_open and "date_order" not in wanted:
-        questions.append("Datumen går att läsa både som dag/månad och månad/dag. Välj vilket.")
+        questions.append("The dates can be read both as day/month and as month/day. Choose which.")
 
     # --- build the series -------------------------------------------------------------
     frame = pd.DataFrame(index=table.rows.index)
@@ -182,11 +182,11 @@ def load(content: bytes, filename: str, mapping: dict | None = None, min_days: i
 
     for entry in info:
         if entry["name"] == total:
-            entry.update(role="total", reason="Total förbrukning")
+            entry.update(role="total", reason="Total consumption")
         elif entry["name"] in machines:
-            entry.update(role="machine", reason="Egen mätare (maskin eller del av anläggningen)")
+            entry.update(role="machine", reason="Its own meter (a machine or part of the site)")
         elif entry["role"] == "unused":
-            entry["reason"] = "Används inte" if entry["unit"] else "Används inte: namnet saknar enhet"
+            entry["reason"] = "Not used" if entry["unit"] else "Not used: the name has no unit"
 
     preview = []
     for row in table.rows.index[:PREVIEW_ROWS]:
