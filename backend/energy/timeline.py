@@ -44,7 +44,7 @@ def _words(name: str) -> str:
 def _pick_time_column(table: pd.DataFrame, wanted: str | None) -> tuple[str, list[str]]:
     candidates = [c for c in table.columns if table[c].str.match(STAMP).mean() >= 0.9]
     if not candidates:
-        raise DataError("Hittar ingen kolumn där nästan alla rader är datum och tid.")
+        raise DataError("Found no column where nearly every row is a date and time.")
     if wanted in candidates:
         return wanted, candidates
     # With both a "from" and a "to" column, use the one that marks the start.
@@ -103,18 +103,18 @@ def _date_order(day: pd.Series, clock: pd.Series, ampm: pd.Series, wanted: str |
     if first.isna().all():
         return None, False, None  # year-first dates leave nothing to decide
     if first.max() > 12 and second.max() > 12:
-        raise DataError("Filen blandar olika datumformat (både dag/månad och månad/dag).")
+        raise DataError("The file mixes date formats (both day/month and month/day).")
     if first.max() > 12:
-        return "dmy", False, "Datumen är skrivna dag före månad."
+        return "dmy", False, "The dates are written with the day before the month."
     if second.max() > 12:
-        return "mdy", False, "Datumen är skrivna månad före dag."
+        return "mdy", False, "The dates are written with the month before the day."
     if wanted in ("dmy", "mdy"):
         return wanted, False, None
     # Only small numbers: see which reading gives an unbroken time series.
     broken = {order: _irregular_steps(_roll_midnight(_compose(day, clock, ampm, order))[0]) for order in ("dmy", "mdy")}
     best, other = sorted(broken, key=broken.get)
     if broken[other] - broken[best] >= 3:
-        return best, False, f"Datumen tolkas som {'dag/månad' if best == 'dmy' else 'månad/dag'}, så blir tidsserien sammanhängande."
+        return best, False, f"The dates are read as {'day/month' if best == 'dmy' else 'month/day'}, which gives an unbroken time series."
     return "dmy", True, None
 
 
@@ -124,8 +124,8 @@ def _convert_offsets(parsed: pd.Series, offset: pd.Series) -> tuple[pd.Series, s
     written = set(offset.dropna().str.replace(":", "", regex=False))
     if written <= {"Z", "+0000", "+00"}:
         utc = parsed.dt.tz_localize("UTC")
-        return utc.dt.tz_convert(LOCAL_TZ).dt.tz_localize(None), "Tiderna var angivna i UTC och har räknats om till svensk tid."
-    return parsed, f"Tiderna har tidszon ({', '.join(sorted(written)[:3])}). Vi använder klockslagen som de står."
+        return utc.dt.tz_convert(LOCAL_TZ).dt.tz_localize(None), "The times were given in UTC and have been converted to Swedish time."
+    return parsed, f"The times carry a time zone ({', '.join(sorted(written)[:3])}). We use the clock times as written."
 
 
 def _midnight_belongs_to_day_before(parsed: pd.Series) -> pd.Series:
@@ -155,12 +155,12 @@ def _intervals(parsed: pd.Series) -> tuple[pd.Series, int, str | None]:
     unique = pd.Series(parsed.dropna().sort_values().unique())
     steps = (unique.diff().dt.total_seconds() / 60).iloc[1:]
     if steps.empty:
-        raise DataError("Filen har bara en tidpunkt.")
+        raise DataError("The file has only one point in time.")
     common = int(round(steps.mode().iloc[0]))
     if common > 60:
-        raise DataError("Filen har dygns- eller månadsvärden. Effekttoppar syns bara i tim- eller kvartsvärden.")
+        raise DataError("The file has daily or monthly values. Power peaks only show in hourly or 15-minute values.")
     if common not in _VALID_INTERVALS:
-        raise DataError(f"Tidsstegen i filen är ojämna ({common} minuter). Ladda upp tim- eller kvartsvärden.")
+        raise DataError(f"The time steps in the file are uneven ({common} minutes). Upload hourly or 15-minute values.")
 
     per_day: dict = {}
     for day, group in steps.groupby(unique.iloc[1:].dt.normalize()):
@@ -171,26 +171,26 @@ def _intervals(parsed: pd.Series) -> tuple[pd.Series, int, str | None]:
     used = sorted({int(v) for v in minutes[parsed.notna()].unique()})
     note = None
     if len(used) > 1:
-        note = f"Filen blandar {' och '.join(f'{v}-minutersvärden' for v in used)}. Varje period räknas med sin egen längd."
+        note = f"The file mixes {' and '.join(f'{v}-minute values' for v in used)}. Each period is counted with its own length."
     return minutes, common, note
 
 
 def _label(parsed: pd.Series, clock: pd.Series, time_column: str, interval: int, rolled: bool) -> tuple[str, str]:
     if rolled:
-        return "end", "Värdet för 00:00 står sist på varje dygn med samma datum, så tiden anger när perioden slutar."
+        return "end", "The 00:00 value comes last in each day with the same date, so the time marks when the period ends."
     if clock.astype("string").str.match(r"24[:.]00").fillna(False).any():
-        return "end", "Filen använder klockslaget 24:00, så tiden anger när perioden slutar."
+        return "end", "The file uses 24:00, so the time marks when the period ends."
     words = _words(time_column)
     if re.search(_END_WORDS, words) and not re.search(_START_WORDS, words):
-        return "end", f"Kolumnen heter ”{time_column}”."
+        return "end", f"The column is called “{time_column}”."
     if re.search(_START_WORDS, words):
-        return "start", f"Kolumnen heter ”{time_column}”."
+        return "start", f"The column is called “{time_column}”."
     first, last = parsed.min(), parsed.max()
     if first - first.normalize() == pd.Timedelta(minutes=interval) and last == last.normalize():
-        return "end", f"Datan börjar {first:%H:%M} och slutar 00:00."
+        return "end", f"The data starts at {first:%H:%M} and ends at 00:00."
     if first == first.normalize():
-        return "start", "Datan börjar 00:00."
-    return "start", "Filen visar inte vilket det är. Vi har antagit periodens början: kontrollera det."
+        return "start", "The data starts at 00:00."
+    return "start", "The file does not show which it is. We have assumed the start of the period: please check."
 
 
 def read(table: pd.DataFrame, time_column: str | None = None, label: str | None = None, date_order: str | None = None) -> Timeline:
@@ -213,9 +213,9 @@ def read(table: pd.DataFrame, time_column: str | None = None, label: str | None 
     # What the time marks is judged from the times as written, before any time zone change.
     minutes, interval, interval_note = _intervals(parsed)
     if label in ("start", "end"):
-        chosen, why = label, "Ert val."
+        chosen, why = label, "Your choice."
     elif numbered_hours:
-        chosen, why = "start", "Timkolumnen numrerar dygnets timmar."
+        chosen, why = "start", "The hour column numbers the hours of the day."
     else:
         chosen, why = _label(parsed, clock, column, interval, rolled)
 

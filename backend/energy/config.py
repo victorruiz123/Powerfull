@@ -6,6 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLE = ROOT / "data" / "sample"                      # small open example file, committed
+SANDBOX_COMPANY = ROOT / "data" / "sandbox_foretag" / "underlag"  # a made-up company, see scripts/
 CURRENT_PROJECT = ROOT / "data" / "customers" / "current"  # uploaded data and answers, git-ignored
 FRONTEND = ROOT / "frontend" / "dist"
 

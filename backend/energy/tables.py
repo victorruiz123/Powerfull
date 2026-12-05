@@ -70,14 +70,14 @@ def _excel(content: bytes, sheet: str | None) -> tuple[list[list[str]], str | No
     try:  # pandas recognises .xlsx, the old .xls and .ods from the content
         book = pd.read_excel(io.BytesIO(content), sheet_name=None, header=None, dtype=object, nrows=MAX_ROWS + 1)
     except Exception as error:  # the readers raise many different types
-        raise DataError("Excel-filen gick inte att läsa. Prova att spara den som CSV.") from error
+        raise DataError("The Excel file could not be read. Try saving it as CSV.") from error
     dated: dict[str, int] = {}
     for name, table in book.items():
         head = [[_cell(v) for v in row] for row in table.head(200).itertuples(index=False, name=None)]
         dated[name] = _dated_rows(head)
     chosen = sheet if sheet in book else max(dated, key=dated.get, default=None)
     if chosen is None:
-        raise DataError("Excel-filen verkar vara tom.")
+        raise DataError("The Excel file seems to be empty.")
     rows = [[_cell(v) for v in row] for row in book[chosen].itertuples(index=False, name=None)]
     return rows, str(chosen), [str(name) for name, count in dated.items() if count >= 4]
 
@@ -94,7 +94,7 @@ def decode(content: bytes) -> str:
 def _text(content: bytes) -> tuple[list[list[str]], bool]:
     text = decode(content)
     if "\x00" in text:
-        raise DataError("Filen ser inte ut att vara en textfil. Ladda upp CSV eller Excel (.xlsx).")
+        raise DataError("The file does not look like a text file. Upload CSV or Excel (.xlsx).")
     sample = text.splitlines()[:50]
     counts = {d: sum(line.count(d) for line in sample) for d in (";", "\t", "|", ",")}
     # A semicolon, tab or bar beats a comma, which is usually the decimal sign in Swedish files.
@@ -134,7 +134,7 @@ def _record_list(node, depth: int = 0) -> list[dict]:
             found = [dict(zip(lists, row)) for row in zip(*lists.values())]
         stamped = [k for k in node if STAMP.match(str(k))]
         if len(stamped) >= 4 and len(stamped) >= 0.9 * len(node):  # {"2025-01-01 00:00": 12.5, ...}
-            found = [{"tidpunkt": k, "värde": node[k]} for k in stamped]
+            found = [{"time": k, "value": node[k]} for k in stamped]
         for value in node.values():
             inner = _record_list(value, depth + 1)
             found = inner if len(inner) > len(found) else found
@@ -154,12 +154,12 @@ def _json(content: bytes) -> list[list[str]]:
     try:
         document = json.loads(decode(content))
     except (ValueError, RecursionError) as error:
-        raise DataError("JSON-filen gick inte att läsa.") from error
+        raise DataError("The JSON file could not be read.") from error
     if isinstance(document, list) and document and all(isinstance(row, list) for row in document[:20]):
         return [[_cell(v) for v in row] for row in document[: MAX_ROWS + 1]]
     records = _record_list(document)
     if not records:
-        raise DataError("Hittar ingen tabell i JSON-filen.")
+        raise DataError("Found no table in the JSON file.")
     # settings written once, such as "unit": "kWh", belong above the table
     preamble = []
     if isinstance(document, dict):
@@ -175,7 +175,7 @@ def _xml(content: bytes) -> list[list[str]]:
     try:
         root = ElementTree.fromstring(content)
     except ElementTree.ParseError as error:
-        raise DataError("XML-filen gick inte att läsa.") from error
+        raise DataError("The XML file could not be read.") from error
     best: list = []
     for parent in root.iter():
         groups: dict[str, list] = {}
@@ -193,10 +193,10 @@ def _xml(content: bytes) -> list[list[str]]:
             if child.text and child.text.strip():
                 record[_local(child.tag)] = child.text.strip()
         if element.text and element.text.strip():
-            record["värde"] = element.text.strip()
+            record["value"] = element.text.strip()
         records.append(record)
     if len(records) < 2:
-        raise DataError("Hittar ingen tabell i XML-filen.")
+        raise DataError("Found no table in the XML file.")
     return _records_to_rows(records)
 
 
@@ -204,7 +204,7 @@ def _parquet(content: bytes) -> list[list[str]]:
     try:
         frame = pd.read_parquet(io.BytesIO(content))
     except Exception as error:  # pyarrow raises many different types
-        raise DataError("Parquet-filen gick inte att läsa.") from error
+        raise DataError("The Parquet file could not be read.") from error
     if isinstance(frame.index, pd.DatetimeIndex) or frame.index.name:
         frame = frame.reset_index()
     frame = frame.head(MAX_ROWS + 1)
@@ -213,7 +213,7 @@ def _parquet(content: bytes) -> list[list[str]]:
 
 def read(content: bytes, filename: str, sheet: str | None = None) -> Table:
     if len(content) > MAX_BYTES:
-        raise DataError("Filen är större än 200 MB.")
+        raise DataError("The file is larger than 200 MB.")
     name = filename.lower()
     sheet_name, sheets, comma = None, [], False
     if name.endswith(SPREADSHEETS):
@@ -228,21 +228,21 @@ def read(content: bytes, filename: str, sheet: str | None = None) -> Table:
         rows, comma = _text(content)
     rows = [row for row in rows if any(row)]
     if len(rows) < 2:
-        raise DataError("Filen verkar vara tom.")
+        raise DataError("The file seems to be empty.")
     if len(rows) > MAX_ROWS:
-        raise DataError("Filen har för många rader. Ladda upp högst ungefär ett år minutvärden per fil.")
+        raise DataError("The file has too many rows. Upload at most about one year of minute values per file.")
 
     # The table starts at the first of several dated rows in a row, so that a
     # "Period: 2025-01-01" line above the table is skipped.
     dated = [any(STAMP.match(c) for c in row) for row in rows[:110]]
     start = next((i for i in range(min(len(dated), 100)) if dated[i] and all(dated[i:i + 4])), None)
     if start is None:
-        raise DataError("Hittar ingen kolumn med datum och tid. Första kolumnen bör se ut som 2025-01-31 14:00.")
+        raise DataError("Found no column with date and time. The first column should look like 2025-01-31 14:00.")
 
     body = rows[start:]
     width = max(len(row) for row in body[:200])
     if width > MAX_COLUMNS:
-        raise DataError(f"Filen har fler än {MAX_COLUMNS} kolumner.")
+        raise DataError(f"The file has more than {MAX_COLUMNS} columns.")
     body = [(row + [""] * width)[:width] for row in body]
 
     header, unit_row, header_at = [""] * width, [""] * width, start - 1
@@ -257,7 +257,7 @@ def read(content: bytes, filename: str, sheet: str | None = None) -> Table:
 
     names: list[str] = []
     for i in range(width):
-        column = header[i][:80] or f"Kolumn {i + 1}"
+        column = header[i][:80] or f"Column {i + 1}"
         while column in names:
             column += " (2)"
         names.append(column)

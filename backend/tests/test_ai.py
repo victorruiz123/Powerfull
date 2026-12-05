@@ -19,19 +19,19 @@ def test_request_shape_and_parsed_questions():
     assert body["model"] == "gemini-3.8-flash" and body["store"] is False
     assert body["response_format"]["mime_type"] == "application/json" and body["response_format"]["schema"]["properties"]
     assert body["generation_config"]["thinking_level"] == "low"
-    assert body["input"] == 'DATA:\n{"x":1}\n\nFAKTA:\nInga dokument ger några uppgifter.'
-    assert "instruktioner" in body["system_instruction"]
+    assert body["input"] == 'DATA:\n{"x":1}\n\nFACTS:\nNo documents give any facts.'
+    assert "instructions" in body["system_instruction"]
 
 
 @pytest.mark.parametrize(
     "reply,reason",
     [
-        ((400, {"error": {"code": 400, "message": "API key not valid.", "status": "INVALID_ARGUMENT"}}), "nyckeln godtogs inte"),
-        ((429, {"error": {"code": 429, "message": "quota", "status": "RESOURCE_EXHAUSTED"}}), "gratiskvoten"),
-        (answered({"intro": ""}), "inga frågor"),
-        (answered({}, status="incomplete"), "inte färdigt"),
+        ((400, {"error": {"code": 400, "message": "API key not valid.", "status": "INVALID_ARGUMENT"}}), "key was not accepted"),
+        ((429, {"error": {"code": 429, "message": "quota", "status": "RESOURCE_EXHAUSTED"}}), "free quota"),
+        (answered({"intro": ""}), "no questions"),
+        (answered({}, status="incomplete"), "not finished"),
         ((200, {"id": "v1", "status": "completed", "model": "m",
-                "steps": [{"type": "model_output", "content": [{"type": "text", "text": "not json"}]}]}), "tolka"),
+                "steps": [{"type": "model_output", "content": [{"type": "text", "text": "not json"}]}]}), "could not be read"),
     ],
 )
 def test_failures_are_explained_without_leaking_anything(reply, reason):
@@ -44,7 +44,7 @@ def test_failures_are_explained_without_leaking_anything(reply, reason):
 def test_without_a_key_nothing_is_sent():
     model = ai.Gemini()
     assert not model.enabled
-    with pytest.raises(ai.AIUnavailable, match="nyckel"):
+    with pytest.raises(ai.AIUnavailable, match="key"):
         model.ask_json("s", "c", {})
 
 
@@ -61,6 +61,15 @@ def test_power_counts_only_if_the_user_stated_it():
     assert ai.stated_power([("Vad gör ni?", "45 anställda och 200 kWh")], []) == []
 
 
+def test_power_is_read_from_english_answers():
+    stated = ai.stated_power([("What uses a lot?", "The furnace 1,200 kW, trucks 20 to 30 kW, 500 kilowatt hours a day")], [])
+    assert (1200, 1200) in stated and (20, 30) in stated and (500, 500) not in stated
+    asked = ai.stated_power([("How many kW does the oven draw?", "about 80.5, from 7 am until 16")], [])
+    assert asked == [(80.5, 80.5)]
+    # a question about the power fee does not turn a bare number into a power figure
+    assert ai.stated_power([("What do you know about your power fee?", "We have 2 meters")], []) == []
+
+
 def test_model_measures_are_checked_before_anything_is_calculated():
     raw = [
         measure(),
@@ -73,7 +82,7 @@ def test_model_measures_are_checked_before_anything_is_calculated():
     out = ai.check_measures(raw, MACHINES, [(80.0, 80.0)], peak_kw=200)
     assert len(out) == ai.MAX_MEASURES
     assert [(m["type"], m["kw_source"]) for m in out[:2]] == [("shift", "data"), ("shift", "answer")]
-    assert [m["type"] for m in out[2:]] == ["advice", "advice", "advice"]
+    assert [m["type"] for m in out[2:]] == ["advice"] * (ai.MAX_MEASURES - 2)
     assert out[2]["kw"] is None and "kW" in out[2]["not_calculated"]
     assert ai.check_measures("nonsense", MACHINES, [], 200) == []
 
@@ -92,7 +101,7 @@ def test_plan_includes_the_material_answers_and_feedback():
     assert plan["summary"] == "S" and plan["measures"][0]["column"] == "Ugn (kW)" and plan["open_questions"] == ["Q?"]
     assert plan["measures"][0]["evidence"] == ["D2"]  # the meter the measure rests on
     sent = seen[0]["body"]["input"]
-    assert "A1. Fråga: Fråga ett\nSvar: Svar ett" in sent and "A2. Ugnen kan inte flyttas" in sent
+    assert "A1. Question: Fråga ett\nAnswer: Svar ett" in sent and "A2. Ugnen kan inte flyttas" in sent
     assert "D1: Toppen ligger kl 07" in sent and "F3.1 (equipment): Kompressorn drar 45 kW." in sent
     assert "thinking_level" not in seen[0]["body"]["generation_config"]
     json.dumps(plan)

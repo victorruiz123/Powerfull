@@ -6,16 +6,19 @@ worked out again at start. Only the user's choices and the AI's replies are save
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import logging
 import re
 import threading
+import zipfile
 from pathlib import Path
 
 from . import combine, config, importer, intake
 from .analysis import Tariff
 
-SAMPLE_NAME = "exempel_fabrik.csv"
+SAMPLE_NAME = "example_factory.csv"
+EXAMPLES = ("sample", "sandbox")  # never mixed with the company's own files
 LOCATIONS = ("se", "other", "unknown")
 MAX_FILES = 300
 BILLS = ("invoice", "contract")  # documents whose fee is taken as the company's own
@@ -34,7 +37,7 @@ def _no_results() -> dict:
 def _empty(tariff: dict | None = None) -> dict:
     return {
         "schema": SCHEMA,
-        "source": None,  # "upload" or "sample"
+        "source": None,  # "upload", "sample" or "sandbox"
         "next_id": 1,
         "files": [],  # {id, name, origin, stored, size, digest, mapping, role, document, suggestion}
         "problems": [],  # things that could not be taken in
@@ -44,6 +47,7 @@ def _empty(tariff: dict | None = None) -> dict:
         "tariff": tariff or Tariff().as_dict(),
         "own_fee": False,  # True when the fee is the company's own (invoice, or the user says so)
         "tariff_source": None,  # id of the document fact the fee was taken from
+        "market": None,  # the marketplace: your power limit, the agent's words and your yes or no
         **_no_results(),
     }
 
@@ -90,7 +94,7 @@ class Project:
         for entry in self.files:
             if entry["id"] == number:
                 return entry
-        raise ValueError("Filen finns inte längre")
+        raise ValueError("That file no longer exists")
 
     def material(self, number: int) -> intake.Parsed | None:
         """What the AI can read in a file: a document, a picture, or notes beside measurements."""
@@ -206,12 +210,19 @@ class Project:
             for f in self.files if self.parsed[f["id"]].kind == "measurement"
         ])
 
+    def _drop_results(self) -> None:
+        """The proposal no longer holds. What the user has typed is kept, so they can add data freely."""
+        if self.files and (self.state["answers"] or self.state["feedback"]):
+            self.state.update(plan=None, selected=[])
+        else:
+            self.state.update(_no_results())
+
     def _changed(self, measurements: bool) -> None:
-        """The material is not what it was: earlier questions and proposals no longer hold."""
+        """The material is not what it was: the earlier proposal no longer holds."""
         if measurements:
             self.state["confirmed"] = False
             self._recombine()
-        self.state.update(_no_results())
+        self._drop_results()
         self._sync_tariff()
         self.version += 1
         self.save()
@@ -220,23 +231,23 @@ class Project:
         """Take in a file, or everything in an archive."""
         entries, problems = intake.expand(filename, content)
         with self.lock:
-            seen = set() if self.state["source"] == "sample" else {f["digest"] for f in self.files}
+            seen = set() if self.state["source"] in EXAMPLES else {f["digest"] for f in self.files}
         parsed = []
         for entry in entries:
             digest = hashlib.sha256(entry.content).hexdigest()
             if digest in seen:
-                problems.append(f"{entry.name} är redan uppladdad.")
+                problems.append(f"{entry.name} is already uploaded.")
                 continue
             seen.add(digest)
             parsed.append((entry, intake.parse(entry.name, entry.content)))  # slow, so outside the lock
         if not parsed and not problems:
-            problems.append(f"{intake.clean_name(filename)} innehöll inga filer.")
+            problems.append(f"{intake.clean_name(filename)} contained no files.")
 
         with self.lock:
-            if self.state["source"] == "sample":  # never mix the example with the company's own files
+            if self.state["source"] in EXAMPLES:  # never mix an example with the company's own files
                 self._clear()
             if len(self.files) + len(parsed) > MAX_FILES:
-                raise ValueError(f"Högst {MAX_FILES} filer. Ta bort några först.")
+                raise ValueError(f"At most {MAX_FILES} files. Remove some first.")
             measurements = False
             self._folder.mkdir(parents=True, exist_ok=True)
             for entry, result in parsed:
@@ -282,12 +293,27 @@ class Project:
             self.state.update(source="sample", location="other")  # an Irish factory
             self.save()
 
+    def load_sandbox(self) -> None:
+        """The made-up company in data/sandbox_foretag/, as if all its files were uploaded at once."""
+        paths = sorted(p for p in config.SANDBOX_COMPANY.glob("*") if p.is_file())
+        if not paths:
+            raise ValueError("The example company's files are missing from data/sandbox_foretag.")
+        packed = io.BytesIO()
+        with zipfile.ZipFile(packed, "w") as archive:
+            for path in paths:
+                archive.write(path, path.name)
+        with self.lock:
+            self.reset()  # no fee or answers from anything analysed before
+            self.add(packed.getvalue(), "voltedge_files.zip")
+            self.state["source"] = "sandbox"
+            self.save()
+
     def correct(self, number: int, changes: dict) -> None:
         """The user's corrections to how a measurement file is read. None returns a setting to automatic."""
         with self.lock:
             record = self.file(number)
             if self.parsed[number].kind != "measurement":
-                raise ValueError("Filen innehåller inga mätvärden")
+                raise ValueError("The file has no readings")
             mapping = dict(record["mapping"])
             role = record["role"]
             if "total_column" in changes and "unit" not in changes:
@@ -295,7 +321,7 @@ class Project:
             for key, value in changes.items():
                 if key == "role":
                     if value not in (None, *combine.ROLES):
-                        raise ValueError("Okänt val för hur filen ska användas")
+                        raise ValueError("Unknown choice for how to use the file")
                     role = value
                 elif value is None:
                     mapping.pop(key, None)
@@ -318,7 +344,7 @@ class Project:
     def use_fact(self, key: str, use: bool) -> None:
         with self.lock:
             if key not in {f["id"] for f in self.facts()}:
-                raise ValueError("Uppgiften finns inte längre")
+                raise ValueError("That fact no longer exists")
             self.state["fact_choices"][key] = use
             self._changed(measurements=False)
 
@@ -348,13 +374,13 @@ class Project:
     def confirm(self, location: str) -> None:
         with self.lock:
             if not self.files:
-                raise ValueError("Ladda upp data först")
+                raise ValueError("Upload data first")
             if not self.combined.ready:
-                raise ValueError("Lös frågorna och felen i kontrollen först.")
+                raise ValueError("Solve the questions and errors in the check first.")
             if location not in LOCATIONS:
-                raise ValueError("Välj var anläggningen ligger.")
+                raise ValueError("Choose where the site is.")
             if location != self.state["location"] and self.state["interview"]:
-                self.state.update(_no_results())  # the AI was told another place
+                self._drop_results()  # the AI was told another place
                 self.version += 1
             self.state.update(confirmed=True, location=location)
             for entry in self.files:

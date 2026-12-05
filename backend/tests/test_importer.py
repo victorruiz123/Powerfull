@@ -89,7 +89,7 @@ def test_a_date_order_the_file_cannot_settle_is_asked_about():
     lines = [f"{d:02d}/{d:02d}/2025 {h:02d}:00;{h + d}" for d in range(1, 9) for h in range(24)]
     text = "Tid;kWh\n" + "\n".join(lines)
     data = load(text)
-    assert not data.ready and any("dag/månad" in q for q in data.questions)
+    assert not data.ready and any("day/month" in q for q in data.questions)
     assert not load(text, {"date_order": "dmy"}).questions
 
 
@@ -104,7 +104,7 @@ def test_excel_picks_the_data_sheet_and_the_total():
     data = importer.load(buffer.getvalue(), "m.xlsx")
     assert data.mapping["sheet"] == "Värden" and data.total_column == "Total förbrukning"
     # the file names no unit, so it must be asked for
-    assert data.unit is None and not data.ready and "enhet" in data.questions[0]
+    assert data.unit is None and not data.ready and "unit" in data.questions[0]
     assert roles(data)["Solproduktion"] == "excluded"
     chosen = importer.load(buffer.getvalue(), "m.xlsx", {"unit": "kWh", "machines": ["Kompressor"]})
     assert chosen.ready and chosen.columns == ["Total förbrukning", "Kompressor"]
@@ -138,7 +138,7 @@ def test_energy_per_quarter_and_power_are_converted_differently(unit, expected_k
 def test_a_missing_unit_is_never_assumed():
     text = rows("Tid;Energi", lambda t: f"{t:%Y-%m-%d %H:%M};25", step="15min")
     data = load(text)
-    assert data.unit is None and not data.ready and data.columns == [] and "enhet" in data.questions[0]
+    assert data.unit is None and not data.ready and data.columns == [] and "unit" in data.questions[0]
     assert load(text, {"unit": "kW"}).kw.iloc[0, 0] == 25
 
 
@@ -179,7 +179,7 @@ def test_counters_are_recognised_by_their_values_whatever_they_are_called():
     reasons = {c["name"]: (c["role"], c["category"], c["selectable"]) for c in data.column_info}
     assert reasons["Kolumn A"] == ("excluded", "counter", False)
     assert reasons["Kolumn B"] == ("excluded", "register", False)
-    with pytest.raises(importer.DataError, match="tidräknare"):
+    with pytest.raises(importer.DataError, match="time counter"):
         load(text, {"total_column": "Kolumn A"})
 
 
@@ -213,9 +213,9 @@ def test_a_file_laid_out_like_the_steel_dataset():
 
 @pytest.mark.parametrize("column", ["NSM", "CO2(tCO2)", "Lagging_Current_Power_Factor", "Leading_Current_Reactive_Power_kVarh"])
 def test_unrelated_columns_cannot_be_chosen_as_consumption(column):
-    with pytest.raises(importer.DataError, match="kan inte användas"):
+    with pytest.raises(importer.DataError, match="cannot be used"):
         load(uci_like(), {"total_column": column})
-    with pytest.raises(importer.DataError, match="kan inte användas"):
+    with pytest.raises(importer.DataError, match="cannot be used"):
         load(uci_like(), {"machines": [column]})
 
 
@@ -245,7 +245,7 @@ def test_a_file_that_changes_from_hours_to_quarters():
     quarters = pd.date_range("2025-03-08", "2025-03-14 23:45", freq="15min")
     lines = [f"{t:%Y-%m-%d %H:%M};40" for t in hours] + [f"{t:%Y-%m-%d %H:%M};10" for t in quarters]
     data = load("Tid;kWh\n" + "\n".join(lines))
-    assert set(data.minutes) == {60.0, 15.0} and "blandar" in " ".join(data.notes)
+    assert set(data.minutes) == {60.0, 15.0} and "mixes" in " ".join(data.notes)
     assert np.allclose(data.kw["kWh"], 40.0)  # 40 kWh an hour and 10 kWh a quarter are the same power
     assert analysis.measurement_stats(data)["total_kwh"] == pytest.approx(40 * 24 * 14)
 
@@ -266,46 +266,46 @@ def test_missing_values_and_gaps_are_reported():
 
     text = rows("Tid;kWh", line, days=20)
     data = load(text)
-    assert "24 mätvärden saknas" in levels_of(data, "warn") and data.ready
+    assert "24 readings are missing" in levels_of(data, "warn") and data.ready
     without = "\n".join(line for line in text.split("\n") if not line.startswith(("2025-03-06", "2025-03-07")))
-    assert "Längsta luckan är 48 timmar" in levels_of(load(without), "warn")
+    assert "longest gap is 48 hours" in levels_of(load(without), "warn")
 
 
 def test_duplicates():
     base = rows("Tid;kWh", lambda t: f"{t:%Y-%m-%d %H:%M};{wave(t):.0f}", days=20)
     lines = base.split("\n")
     once = load("\n".join(lines + lines[1:4]))
-    assert len(once.kw) == 480 and "3 rader var exakta dubbletter" in levels_of(once, "warn") and once.ready
+    assert len(once.kw) == 480 and "3 rows were exact duplicates" in levels_of(once, "warn") and once.ready
     two_meters = load("\n".join(lines + [f"{line}9" for line in lines[1:]]))
-    assert "flera anläggningar" in levels_of(two_meters, "error") and not two_meters.ready
+    assert "several sites" in levels_of(two_meters, "error") and not two_meters.ready
 
 
 def test_unrealistic_results_are_stopped_or_flagged():
     huge = load(rows("Tid;MWh", lambda t: f"{t:%Y-%m-%d %H:%M};{5000 + t.hour}"))
-    assert "orimligt" in levels_of(huge, "error") and not huge.ready
+    assert "not plausible" in levels_of(huge, "error") and not huge.ready
     tiny = load(rows("Tid;Wh", lambda t: f"{t:%Y-%m-%d %H:%M};{100 + t.hour}"))
-    assert "enheten" in levels_of(tiny, "warn")
+    assert "unit" in levels_of(tiny, "warn")
     spike = load(rows("Tid;kWh", lambda t: f"{t:%Y-%m-%d %H:%M};{5000 if t == pd.Timestamp('2025-03-03 12:00') else wave(t):.0f}"))
-    assert "extremt mycket högre" in levels_of(spike, "warn")
+    assert "far higher" in levels_of(spike, "warn")
     negative = load(rows("Tid;kWh", lambda t: f"{t:%Y-%m-%d %H:%M};{-wave(t):.0f}"))
     assert not negative.ready
 
 
 def test_a_frozen_meter_is_flagged():
     data = load(rows("Tid;kWh", lambda t: f"{t:%Y-%m-%d %H:%M};{7 if t.day in (3, 4) else wave(t):.0f}"))
-    assert "Samma värde upprepas i 48 timmar" in levels_of(data, "warn")
+    assert "same value repeats for 48 hours" in levels_of(data, "warn")
 
 
 @pytest.mark.parametrize(
     "content,name,message",
     [
-        (b"", "a.csv", "tom"),
-        (b"namn;varde\nx;1\ny;2", "a.csv", "datum"),
-        ("Datum;kWh\n" + "\n".join(f"2025-01-{d:02d};100" for d in range(1, 31)), "a.csv", "dygns"),
-        (make_csv(days=3), "a.csv", "minst 7 dagars"),
-        (b"PK\x03\x04junk\x00\x00", "a.csv", "textfil"),
-        (b"not excel", "a.xlsx", "Excel-filen"),
-        (b"x", "a.xls", "Excel-filen"),
+        (b"", "a.csv", "empty"),
+        (b"namn;varde\nx;1\ny;2", "a.csv", "date"),
+        ("Datum;kWh\n" + "\n".join(f"2025-01-{d:02d};100" for d in range(1, 31)), "a.csv", "daily"),
+        (make_csv(days=3), "a.csv", "At least 7 days"),
+        (b"PK\x03\x04junk\x00\x00", "a.csv", "text file"),
+        (b"not excel", "a.xlsx", "Excel file"),
+        (b"x", "a.xls", "Excel file"),
     ],
 )
 def test_unusable_files_are_explained(content, name, message):
@@ -315,8 +315,8 @@ def test_unusable_files_are_explained(content, name, message):
 
 
 def test_the_sample_file_loads():
-    data = importer.load((config.SAMPLE / "exempel_fabrik.csv").read_bytes(), "exempel_fabrik.csv")
-    assert data.total_column == "Total förbrukning (kW)" and len(data.columns) == 7 and data.ready
+    data = importer.load((config.SAMPLE / "example_factory.csv").read_bytes(), "example_factory.csv")
+    assert data.total_column == "Total consumption (kW)" and len(data.columns) == 7 and data.ready
     assert data.kw[data.total_column].max() == pytest.approx(543.9)
 
 

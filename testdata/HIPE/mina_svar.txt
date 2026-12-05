@@ -1,0 +1,46 @@
+﻿Sparade svar från appen. Klistra in i rutorna igen. Ladda inte upp den här filen.
+
+FRÅGA: Vilka större maskiner eller utrustningar körs under vardagar mellan klockan 10 och 15, och vad har de för effekt i kW?
+
+SVAR:
+Anläggningen producerar elektronik i mindre serier och har tio individuellt uppmätta maskiner: ChipPress, ChipSaw, HighTemperatureOven, PickAndPlaceUnit, ScreenPrinter, SolderingOven, VacuumOven, VacuumPump1, VacuumPump2 och WashingMachine.
+
+Huvudmätaren omfattar även mindre maskiner, kontorsutrymmen och luftkonditionering som inte mäts separat.
+
+Exakt vilka maskiner som körs mellan kl. 10 och 15 varierar beroende på produktionen. Separata mätfiler för maskinerna finns uppladdade. Använd dessa för att fastställa deras faktiska effektuttag under de identifierade topptimmarna.
+
+Maskinernas nominella effekt är inte känd.
+
+----------
+
+FRÅGA: Går någon av dessa förbrukare att stänga av tillfälligt, köra på lägre effekt eller flytta till morgon, kväll eller helg?
+
+SVAR:
+Det finns inga verifierade uppgifter om vilka maskiner som får pausas eller flyttas till andra tidpunkter.
+
+Forskningsstudien visar att maskinernas driftscheman varierar mellan dagar och produkter. Under den redovisade exempelveckan sker ingen produktion på helgen.
+
+Analysera möjligheterna att förskjuta produktionsmoment, undvika samtidig maskindrift och minska eventuell tomgångsförbrukning.
+
+Presentera sådana möjligheter som preliminära åtgärdsförslag som behöver godkännas av produktionsansvarig, inte som bekräftad flexibilitet.
+
+----------
+
+FRÅGA: Har ni några verksamhetskrav eller gränser som absolut inte får påverkas vid en styrning?
+
+SVAR:
+Följande produktionsberoenden är dokumenterade för tillverkningen av en datainsamlingsmodul:
+
+- PickAndPlaceUnit monterar elektroniska komponenter och behöver stöd från VacuumPump1 och VacuumPump2 under monteringen.
+- Därefter används SolderingOven för att löda komponenterna.
+- Slutligen används WashingMachine för rengöring av kretskorten.
+
+Denna produktionsordning måste respekteras.
+
+HighTemperatureOven används för värmebehandling vid temperaturer upp till 1 200 °C. Energiförbrukningen påverkas av temperatur och behandlingstid.
+
+ChipPress utför värmebehandling under högt tryck.
+
+Produktionsprocesserna varierar beroende på vilken produkt som tillverkas. Exakta temperaturgränser, tillåtna pauser, leveranstider och övriga driftbegränsningar är inte publicerade.
+
+Föreslå därför inga förändringar som förutsätter att dessa begränsningar kan ignoreras.

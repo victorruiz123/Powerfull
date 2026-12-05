@@ -44,9 +44,9 @@ def test_only_names_and_examples_are_sent_and_ids_are_hidden():
     body = seen[0]
     assert body["model"] == "claude-opus-5-5" and body["output_config"]["format"]["type"] == "json_schema"
     sent = body["messages"][0]["content"]
-    assert "Mätare 2" in sent and "735999111222" not in sent and "(dolt)" in sent
+    assert "Mätare 2" in sent and "735999111222" not in sent and "(hidden)" in sent
     assert len(sent) < 3000  # never the whole file
-    assert "instruktioner" in body["system"]
+    assert "instructions" in body["system"]
 
 
 def test_a_suggestion_outside_the_file_or_the_rules_is_dropped():
@@ -55,7 +55,7 @@ def test_a_suggestion_outside_the_file_or_the_rules_is_dropped():
         "total_column": None, "unit": None, "label": None, "explanation": "x"}
 
 
-@pytest.mark.parametrize("kwargs,reason", [({"status": 401}, "godtogs inte"), ({"stop": "refusal"}, "inte färdigt")])
+@pytest.mark.parametrize("kwargs,reason", [({"status": 401}, "not accepted"), ({"stop": "refusal"}, "not finished")])
 def test_failures_are_explained_without_leaking_anything(kwargs, reason):
     model, _ = claude(SUGGESTION, **kwargs)
     with pytest.raises(interpret.ClaudeUnavailable, match=reason) as error:

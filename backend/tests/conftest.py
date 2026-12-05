@@ -36,14 +36,32 @@ def csv_file() -> bytes:
     return make_csv()
 
 
-def gemini(*replies):
-    """The real Google SDK talking to a fake server. Each reply is (status, body)."""
+AGENTS = {  # a phrase in each report agent's instructions
+    "peaks": "an analyst of power peaks", "contract": "an adviser on grid contracts", "operation": "You are an operations analyst",
+    "safety": "You review safety and operations", "editor": "You are the editor",
+}
+
+
+def agent_of(body: dict) -> str | None:
+    system = body.get("system_instruction", "")
+    return next((key for key, phrase in AGENTS.items() if phrase in system), None)
+
+
+def gemini(*replies, agents: dict | None = None):
+    """The real Google SDK talking to a fake server. Each reply is (status, body).
+
+    The replies are used in order. The report agents that run beside the measures
+    engineer are answered by who asks instead: `agents` gives a reply per agent id,
+    and the ones left out say nothing.
+    """
     queue, seen = list(replies), []
 
     def handler(request):
-        seen.append({"url": str(request.url), "headers": request.headers, "body": json.loads(request.content)})
-        status, body = queue.pop(0)
-        return httpx2.Response(status, json=body)
+        body = json.loads(request.content)
+        who = agent_of(body)  # agents call at the same time, so nothing shared is read back
+        seen.append({"url": str(request.url), "headers": request.headers, "body": body, "agent": who})
+        status, reply = (agents or {}).get(who, answered({})) if who else queue.pop(0)
+        return httpx2.Response(status, json=reply)
 
     client = genai.Client(
         api_key="test-key",
@@ -53,6 +71,11 @@ def gemini(*replies):
         ),
     )
     return ai.Gemini(client=client), seen
+
+
+def own_calls(seen: list) -> list:
+    """The calls that are not one of the report agents: documents, questions and measures, in order."""
+    return [call for call in seen if call["agent"] is None]
 
 
 def answered(data: dict, status: str = "completed"):

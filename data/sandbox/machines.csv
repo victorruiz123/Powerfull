@@ -1,0 +1,29 @@
+machine_id,company_id,machine_name,machine_category,rated_power_kw,required_runtime_hours,earliest_start,latest_finish,flexibility_class,operational_constraint,dispatch_start_for_sample_day
+M001,C001,Steam kettle 1,process_heat,180,2.0,06:00,18:00,fixed,must_run_in_batch,06:00
+M002,C001,Steam kettle 2,process_heat,180,2.0,10:00,22:00,flexible,shiftable_4h,15:59
+M003,C001,Blast chiller,refrigeration,95,4.0,00:00,23:45,flexible,shiftable_8h,06:22
+M004,C002,Compressor bank,refrigeration,170,24.0,00:00,23:45,must_run,temperature_bound,00:00
+M005,C002,Defrost heaters,refrigeration,90,1.0,01:00,05:00,flexible,shiftable_4h,03:14
+M006,C003,Carton line,production,160,6.0,06:00,18:00,fixed,must_run_in_batch,06:00
+M007,C003,Air compressor,compressed_air,70,5.0,06:00,21:00,flexible,shiftable_8h,12:34
+M008,C004,Pick-and-place line,production,240,8.0,07:00,19:00,fixed,staffed_line,07:00
+M009,C004,Reflow oven,process_heat,210,4.0,08:00,18:00,fixed,thermal_ramp,08:00
+M010,C004,Test chamber,testing,80,6.0,00:00,23:45,flexible,shiftable_12h,10:08
+M011,C005,Digital press,production,150,5.0,08:00,18:00,fixed,customer_deadline,08:00
+M012,C005,Finishing line,production,75,4.0,09:00,21:00,flexible,shiftable_8h,11:05
+M013,C006,Aeration blowers,water_treatment,130,24.0,00:00,23:45,must_run,water_quality,00:00
+M014,C006,Sludge dewatering,water_treatment,65,5.0,06:00,22:00,flexible,shiftable_8h,10:20
+M015,C007,Kiln,process_heat,330,12.0,00:00,23:45,must_run,thermal_cycle,00:00
+M016,C007,Glaze mixer,production,70,3.0,06:00,20:00,flexible,shiftable_8h,10:34
+M017,C008,Sawmill,production,280,7.0,06:00,18:00,fixed,staffed_line,06:00
+M018,C008,Wood dryer,process_heat,160,8.0,00:00,23:45,flexible,shiftable_12h,11:04
+M019,C009,Server cooling,cooling,115,24.0,00:00,23:45,must_run,thermal_bound,00:00
+M020,C009,Backup battery charging,storage,85,3.0,00:00,23:45,flexible,shiftable_12h,05:15
+M021,C010,Conveyor system,material_handling,180,10.0,05:00,23:00,fixed,dispatch_window,05:00
+M022,C010,Forklift charging,storage,95,4.0,00:00,23:45,flexible,shiftable_12h,06:29
+M023,C011,Shredder,recycling,210,5.0,07:00,18:00,fixed,staffed_line,07:00
+M024,C011,Baler,recycling,90,4.0,07:00,21:00,flexible,shiftable_8h,13:27
+M025,C012,Glass furnace,process_heat,520,24.0,00:00,23:45,must_run,thermal_cycle,00:00
+M026,C012,Batch mixer,production,150,3.0,06:00,22:00,flexible,shiftable_8h,06:41
+M027,C012,Annealing lehr,process_heat,180,24.0,00:00,23:45,must_run,thermal_cycle,00:00
+M028,C012,Compressed air,compressed_air,75,10.0,06:00,23:00,flexible,shiftable_12h,11:54

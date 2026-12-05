@@ -64,7 +64,7 @@ def suffix(name: str) -> str:
 def clean_name(name: str) -> str:
     """The file name without any folders, safe to show."""
     last = re.split(r"[\\/]", name)[-1]
-    return re.sub(r"[\x00-\x1f]", "", last).strip()[:120] or "fil"
+    return re.sub(r"[\x00-\x1f]", "", last).strip()[:120] or "file"
 
 
 # --- archives ------------------------------------------------------------------------
@@ -76,7 +76,7 @@ def _hidden(path: str) -> bool:
 def _read_limited(stream, limit: int) -> bytes:
     content = stream.read(limit + 1)
     if len(content) > limit:
-        raise DataError("Arkivet blir för stort när det packas upp.")
+        raise DataError("The archive is too large when unpacked.")
     return content
 
 
@@ -99,7 +99,7 @@ def _members(name: str, content: bytes, left: int):
                 if info.is_dir() or _hidden(info.filename):
                     continue
                 if info.flag_bits & 0x1:
-                    yield info.filename, b"", "Filen är lösenordsskyddad."
+                    yield info.filename, b"", "The file is password protected."
                     continue
                 with archive.open(info) as stream:
                     data = _read_limited(stream, min(left, MAX_BYTES))
@@ -126,7 +126,7 @@ def expand(name: str, content: bytes, origin: str = "", depth: int = 0) -> tuple
     if not _is_archive(name, content):
         return [Entry(name, origin, content)], []
     if depth >= 2:
-        return [], [f"{name}: arkiv i flera lager packas inte upp."]
+        return [], [f"{name}: archives inside archives are not unpacked."]
 
     entries: list[Entry] = []
     problems: list[str] = []
@@ -141,13 +141,13 @@ def expand(name: str, content: bytes, origin: str = "", depth: int = 0) -> tuple
             entries += inner
             problems += more
             if len(entries) > MAX_ENTRIES:
-                problems.append(f"{name}: bara de {MAX_ENTRIES} första filerna lästes in.")
+                problems.append(f"{name}: only the first {MAX_ENTRIES} files were read.")
                 break
     except DataError as error:
         problems.append(f"{name}: {error}")
     except Exception as error:  # damaged or unsupported archives raise many different types
         log.warning("Could not unpack an archive (%s)", type(error).__name__)
-        problems.append(f"{name}: arkivet gick inte att packa upp.")
+        problems.append(f"{name}: the archive could not be unpacked.")
     return entries[:MAX_ENTRIES], problems
 
 
@@ -197,7 +197,7 @@ def _mail(content: bytes) -> str:
     text = body.get_content() if body else ""
     if body and body.get_content_type() == "text/html":
         text = _html(text)
-    return f"Ämne: {message.get('subject', '')}\n{text}"  # addresses are left out
+    return f"Subject: {message.get('subject', '')}\n{text}"  # addresses are left out
 
 
 def _rtf(text: str) -> str:
@@ -271,7 +271,7 @@ def table_text(rows: list[list[str]], limit: int = MAX_TABLE_ROWS) -> str:
         ]
         lines.append(" | ".join(pairs))
     if len(rows) - header_at - 1 > limit:
-        lines.append(f"(Tabellen har {len(rows) - header_at - 1} rader; de {limit} första visas.)")
+        lines.append(f"(The table has {len(rows) - header_at - 1} rows; the first {limit} are shown.)")
     return "\n".join(lines)
 
 
@@ -284,7 +284,7 @@ def _sheets_text(content: bytes, skip: str | None = None) -> str:
         rows = [[tables._cell(v) for v in row] for row in frame.itertuples(index=False, name=None)]
         text = table_text(rows)
         if text:
-            parts.append(f"Blad {name}:\n{text}")
+            parts.append(f"Sheet {name}:\n{text}")
     return "\n\n".join(parts)
 
 
@@ -307,19 +307,19 @@ def _pdf(content: bytes, name: str) -> Parsed:
     try:
         reader = PdfReader(io.BytesIO(content))
         if reader.is_encrypted and not reader.decrypt(""):
-            return Parsed("unreadable", "PDF-filen är lösenordsskyddad.")
+            return Parsed("unreadable", "The PDF is password protected.")
         pages = len(reader.pages)
         text = "\n".join((page.extract_text() or "") for page in reader.pages[:200])
     except Exception as error:  # pypdf raises many different types
         log.warning("Could not read a PDF (%s)", type(error).__name__)
-        return Parsed("unreadable", "PDF-filen gick inte att läsa.")
-    length = f"{pages} {'sida' if pages == 1 else 'sidor'}"
+        return Parsed("unreadable", "The PDF could not be read.")
+    length = f"{pages} {'page' if pages == 1 else 'pages'}"
     if len(text.strip()) >= 80 * min(pages, 5):
         return Parsed("document", f"PDF, {length}", text=text[:MAX_TEXT])
     if len(content) <= MAX_INLINE:
-        return Parsed("image", f"Skannad PDF, {length}: texten går inte att läsa direkt", text=text[:MAX_TEXT],
+        return Parsed("image", f"Scanned PDF, {length}: the text cannot be read directly", text=text[:MAX_TEXT],
                       blob=content, mime="application/pdf")
-    return Parsed("unreadable", "Skannad PDF som är för stor. Dela upp den i mindre delar.")
+    return Parsed("unreadable", "A scanned PDF that is too large. Split it into smaller parts.")
 
 
 def _image(content: bytes, ext: str) -> Parsed:
@@ -331,17 +331,17 @@ def _image(content: bytes, ext: str) -> Parsed:
         picture.thumbnail((2200, 2200))
         buffer = io.BytesIO()
         picture.convert("RGB").save(buffer, "JPEG", quality=85)
-        return Parsed("image", "Bild", blob=buffer.getvalue(), mime="image/jpeg")
+        return Parsed("image", "Image", blob=buffer.getvalue(), mime="image/jpeg")
     except Exception:  # formats Pillow cannot open, such as HEIC
         if mime in ("image/heic", "image/heif") and len(content) <= MAX_INLINE:
-            return Parsed("image", "Bild", blob=content, mime=mime)
-        return Parsed("unreadable", "Bilden gick inte att läsa.")
+            return Parsed("image", "Image", blob=content, mime=mime)
+        return Parsed("unreadable", "The image could not be read.")
 
 
 def _document(text: str, note: str) -> Parsed:
     text = text.replace("\x00", "").strip()
     if not text:
-        return Parsed("unreadable", "Filen innehåller ingen text som går att läsa.")
+        return Parsed("unreadable", "The file holds no readable text.")
     return Parsed("document", note, text=text[:MAX_TEXT])
 
 
@@ -367,9 +367,9 @@ def measurement(name: str, content: bytes, mapping: dict | None = None) -> Parse
 def parse(name: str, content: bytes, mapping: dict | None = None) -> Parsed:
     ext = suffix(name)
     if len(content) > MAX_BYTES:
-        return Parsed("unreadable", "Filen är större än 200 MB.")
+        return Parsed("unreadable", "The file is larger than 200 MB.")
     if not content.strip():
-        return Parsed("unreadable", "Filen är tom.")
+        return Parsed("unreadable", "The file is empty.")
     try:
         if content[:5] == b"%PDF-" or ext == ".pdf":
             return _pdf(content, name)
@@ -378,19 +378,19 @@ def parse(name: str, content: bytes, mapping: dict | None = None) -> Parsed:
         if ext in (".docx", ".pptx", ".odt", ".odp"):
             return _document(_office(content, ext), {".docx": "Word", ".pptx": "PowerPoint"}.get(ext, "OpenDocument"))
         if ext in (".html", ".htm"):
-            return _document(_html(tables.decode(content)), "Webbsida")
+            return _document(_html(tables.decode(content)), "Web page")
         if ext == ".eml":
-            return _document(_mail(content), "E-post")
+            return _document(_mail(content), "Email")
         if ext == ".rtf":
             return _document(_rtf(tables.decode(content)), "Text")
         if ext in (".md", ".log", ".yaml", ".yml", ".ini"):
             return _document(tables.decode(content), "Text")
         if ext in (".doc", ".ppt", ".msg"):
-            return Parsed("unreadable", "Gammalt Office-format. Spara som .docx, .pptx eller PDF och ladda upp igen.")
+            return Parsed("unreadable", "An old Office format. Save as .docx, .pptx or PDF and upload again.")
 
         binary = b"\x00" in content[:4000] and content[:2] not in (b"\xff\xfe", b"\xfe\xff")
         if ext not in tables.EXTENSIONS and binary:
-            return Parsed("unreadable", "Filtypen går inte att läsa.")
+            return Parsed("unreadable", "This file type cannot be read.")
         try:
             return measurement(name, content, mapping)
         except DataError as error:
@@ -407,9 +407,9 @@ def parse(name: str, content: bytes, mapping: dict | None = None) -> Parsed:
         tabular = sheet_like or ext in (".csv", ".tsv", ".json", ".xml")
         if not tabular:
             return _document(text, "Text")
-        return _document(text, "Tabell utan tidsserie" if "datum och tid" in why else f"Tabell som används som underlag. {why}")
+        return _document(text, "Table without a time series" if "date and time" in why else f"Table used as background material. {why}")
     except DataError as error:
         return Parsed("unreadable", str(error))
     except Exception as error:  # one broken file must never stop the others
         log.warning("Could not read an uploaded file (%s)", type(error).__name__, exc_info=True)
-        return Parsed("unreadable", "Filen gick inte att läsa.")
+        return Parsed("unreadable", "The file could not be read.")

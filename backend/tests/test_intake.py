@@ -86,7 +86,7 @@ def test_one_row_per_meter_becomes_one_column_per_meter():
         lines += [f"{t:%Y-%m-%d %H:%M};Huvudmätare;{value(t) * 3};kWh", f"{t:%Y-%m-%d %H:%M};Kompressor;{value(t)};kWh"]
     data = intake.parse("lang.csv", "\n".join(lines).encode()).data
     assert data.total_column == "Huvudmätare (kWh)" and data.columns == ["Huvudmätare (kWh)", "Kompressor (kWh)"]
-    assert data.kw.iloc[13, 0] == 3 * value(HOURS[13]) and len(data.kw) == 240 and "varsin kolumn" in data.notes[0]
+    assert data.kw.iloc[13, 0] == 3 * value(HOURS[13]) and len(data.kw) == 240 and "own column" in data.notes[0]
 
 
 def test_documents_of_different_kinds_are_read_as_text():
@@ -101,7 +101,7 @@ def test_documents_of_different_kinds_are_read_as_text():
     listed = intake.parse("lista.xlsx", sheet.getvalue())
     assert listed.kind == "document" and "Maskin: Ugn | Effekt (kW): 80" in listed.text
     daily = intake.parse("dygn.csv", ("Datum;kWh\n" + "\n".join(f"2025-01-{d:02d};100" for d in range(1, 31))).encode())
-    assert daily.kind == "document" and "dygns" in daily.note and "kWh: 100" in daily.text
+    assert daily.kind == "document" and "daily" in daily.note and "kWh: 100" in daily.text
     prices = intake.parse("pris.csv", series("Pris (SEK)"))
     assert prices.kind == "document"  # dated numbers that are not consumption
 
@@ -135,7 +135,7 @@ def test_archives_are_unpacked_in_memory(tmp_path, monkeypatch):
 def test_a_huge_archive_is_stopped(monkeypatch):
     monkeypatch.setattr(intake, "MAX_UNPACKED", 1000)
     entries, problems = intake.expand("bomb.zip", zipped({"a.csv": b"0" * 5000}))
-    assert not entries and "för stort" in problems[0]
+    assert not entries and "too large" in problems[0]
 
 
 def test_an_office_file_is_not_unpacked():
@@ -149,7 +149,7 @@ def test_periods_of_the_same_meter_are_joined_and_overlaps_counted_once():
     result = combine.combine(sources(("jan.csv", series(stamps=first)), ("feb.csv", series(stamps=second))))
     assert result.ready and [r.role for r in result.roles.values()] == ["main", "main"]
     assert len(result.data.kw) == 240 and not result.data.kw.index.duplicated().any()
-    assert "10 mätvärden fanns i flera filer" in " ".join(result.data.notes)
+    assert "10 readings were in several files" in " ".join(result.data.notes)
 
 
 def test_a_part_meter_becomes_a_machine_and_is_never_added_to_the_total():
@@ -176,6 +176,6 @@ def test_which_meter_is_the_site_is_asked_when_nothing_says_so():
 
 def test_a_part_of_a_month_is_accepted_but_too_little_altogether_is_not():
     short = combine.combine(sources(("dag.csv", series(stamps=HOURS[:48]))))
-    assert not short.ready and "minst 7 dagars" in short.data.checks[0]["text"]
+    assert not short.ready and "At least 7 days" in short.data.checks[0]["text"]
     both = combine.combine(sources(("a.csv", series(stamps=HOURS[:120])), ("b.csv", series(stamps=HOURS[120:]))))
     assert both.ready

@@ -1,7 +1,9 @@
 """Local web API. No login: it is meant to listen on 127.0.0.1 only."""
 from __future__ import annotations
 
+import json
 import math
+from datetime import date
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -10,18 +12,22 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import ai, analysis, config, documents, importer, interpret
+from . import agents, ai, analysis, config, documents, importer, insights, interpret, localgrid, market_api, needs
 from .project import Project
 
 DATA_NOTICE = (
-    "När ni använder AI:n skickas en sammanfattning av er elförbrukning (toppar, medelvärden, maskinnamn), "
-    "uppgifterna ur era underlag och era svar till Google Gemini. Mätfilerna skickas inte."
+    "When you use the AI, a summary of your electricity use (peaks, averages, machine names), the facts from your "
+    "documents and your answers are sent to Google Gemini. The meter files are not sent. The report is written by "
+    "several AI agents, so one proposal is six requests."
 )
+# plan fields an older save does not have
+NO_REPORT = {"findings": {}, "actions": {"now": [], "plan": [], "investigate": []}, "followup": [], "agents": []}
 DOCUMENT_NOTICE = (
-    "Då skickas innehållet i dokumenten, bilderna och skannade sidor (och rubrikrader eller extrablad i mätfilerna) "
-    "till Google Gemini. Ta bort det som inte får lämna företaget först, och kontrollera Googles villkor för er nyckel."
+    "This sends the contents of the documents, pictures and scanned pages (and heading lines or extra sheets in meter "
+    "files) to Google Gemini. Remove anything that must not leave the company first, and check Google's terms for "
+    "your key."
 )
-CLAUDE_NOTICE = "Kolumnnamn och några exempelvärden skickas till Anthropic. Claude räknar ingenting och ändrar inget själv."
+CLAUDE_NOTICE = "Column names and a few example values are sent to Anthropic. Claude calculates nothing and changes nothing itself."
 EXAMPLE_FEE = 97.0  # Ellevio L04L 2027
 
 
@@ -80,30 +86,45 @@ class SelectBody(BaseModel):
     selected: list[str] = Field(max_length=20)
 
 
+class AnswersBody(BaseModel):
+    answers: dict[str, str] = Field(default_factory=dict, max_length=20)
+
+
+class PowerBody(BaseModel):
+    id: str = Field(max_length=10)
+    kw: float = Field(gt=0, le=1_000_000)
+
+
 def outcome(measure: dict, result: dict) -> str:
     """One line telling the model how the calculation judged an earlier measure."""
     saving = result["annual_saving_sek"]
-    verdict = "sänkte kostnaden" if saving >= 500 else "SKAPADE EN NY TOPP" if saving <= -500 else "gav ingen märkbar vinst"
-    window = f"spärr {measure['block']}" + (f", flytt till {measure['move']}" if measure["move"] else "")
+    verdict = "lowered the cost" if saving >= 500 else "CREATED A NEW PEAK" if saving <= -500 else "gave no noticeable gain"
+    window = f"blocked {measure['block']}" + (f", moved to {measure['move']}" if measure["move"] else "")
     return f"{measure['title']} ({window}): {verdict}"
+
+
+def countable(measures: list[dict]) -> list[dict]:
+    """The measures that may be calculated into a total: not advice, not taken out for safety."""
+    return [m for m in measures if m["type"] != "advice" and not m.get("rejected")]
 
 
 def assumptions(saved: dict) -> list[str]:
     """What must be said next to every amount of money."""
     out = []
     if saved["location"] != "se":
-        where = "anläggningen ligger inte i Sverige" if saved["location"] == "other" else "vi vet inte att anläggningen ligger i Sverige"
-        out.append(f"Hypotetiskt svenskt scenario: {where}. Kronbeloppen visar vad topparna skulle kosta med en svensk "
-                   "effektavgift, inte vad företaget betalar.")
+        where = "the site is not in Sweden" if saved["location"] == "other" else "we do not know that the site is in Sweden"
+        out.append(f"Hypothetical Swedish scenario: {where}. The amounts in SEK show what the peaks would cost with a "
+                   "Swedish power fee, not what the company pays.")
     if not saved["own_fee"]:
         fee = saved["tariff"]["fee"]
-        source = " (exempel från Ellevio L04L 2027)" if fee == EXAMPLE_FEE else ""
-        out.append(f"Effektavgiften är ett antagande: {fee:g} kr per kW och månad{source}, inte hämtat från er faktura.")
+        source = " (an example from Ellevio L04L 2027)" if fee == EXAMPLE_FEE else ""
+        out.append(f"The power fee is an assumption: SEK {fee:g} per kW and month{source}, not taken from your invoice.")
     return out
 
 
-def create_app(project: Project | None = None, model: ai.Gemini | None = None, claude: interpret.Claude | None = None) -> FastAPI:
-    app = FastAPI(title="Toppkapning", docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
+def create_app(project: Project | None = None, model: ai.Gemini | None = None, claude: interpret.Claude | None = None,
+               today=date.today) -> FastAPI:
+    app = FastAPI(title="Powerfull", docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
     project = project or Project()
     model = model or ai.Gemini()
     claude = claude or interpret.Claude()
@@ -117,7 +138,7 @@ def create_app(project: Project | None = None, model: ai.Gemini | None = None, c
         if request.method in ("POST", "PUT", "PATCH", "DELETE"):
             kind = request.headers.get("content-type", "")
             if not kind.startswith(("application/json", "application/octet-stream")):
-                return JSONResponse({"detail": "Fel Content-Type"}, status_code=415)
+                return JSONResponse({"detail": "Wrong Content-Type"}, status_code=415)
         return await call_next(request)
 
     @app.exception_handler(ValueError)
@@ -126,14 +147,14 @@ def create_app(project: Project | None = None, model: ai.Gemini | None = None, c
 
     def need_data() -> importer.Imported:
         if not project.files:
-            raise ValueError("Ladda upp data först")
+            raise ValueError("Upload data first")
         return project.data
 
     def need_confirmed() -> importer.Imported:
         """Nothing is analysed until the user has approved how the files were read."""
         data = need_data()
         if not project.confirmed:
-            raise ValueError("Kontrollera och godkänn hur filen har tolkats först.")
+            raise ValueError("Check and approve how the file was read first.")
         return data
 
     def facts(data: importer.Imported):
@@ -146,11 +167,20 @@ def create_app(project: Project | None = None, model: ai.Gemini | None = None, c
         overview, levels = facts(data)
         saved = project.state
         context = {
-            "anläggningens_plats": {"se": "Sverige", "other": "inte i Sverige"}.get(saved["location"], "okänd"),
-            "effektavgiften_är_ett_antagande": not saved["own_fee"],
+            "site_location": {"se": "Sweden", "other": "not in Sweden"}.get(saved["location"], "unknown"),
+            "power_fee_is_an_assumption": not saved["own_fee"],
         }
         summary = ai.summary(overview, levels, saved["tariff"], context)
-        return overview, summary, analysis.observations(overview, levels), project.used_facts()
+        used = project.used_facts()
+        observations = analysis.observations(overview, levels)
+        observations += insights.observations(insights.build(data, project.tariff), len(observations) + 1)
+        ceiling = insights.subscription(overview["months"], used)
+        if ceiling:
+            observations.append(insights.subscription_observation(ceiling, len(observations) + 1))
+        shared = localgrid.observation(data, len(observations) + 1)
+        if shared:
+            observations.append(shared)
+        return overview, summary, observations, used
 
     def reading(data: importer.Imported, suggestion: dict | None) -> dict:
         """How one measurement file was read, for the user to check."""
@@ -227,6 +257,10 @@ def create_app(project: Project | None = None, model: ai.Gemini | None = None, c
                 "answers": saved["answers"],
                 "feedback": saved["feedback"],
                 "plan": None,
+                "needs": [],  # what to add so that more can be calculated
+                "insights": None,
+                "subscription": None,
+                "local_grid": None,  # your usual day next to the neighbours'
             }
             if not project.files:
                 return payload
@@ -248,19 +282,28 @@ def create_app(project: Project | None = None, model: ai.Gemini | None = None, c
             data = project.data
             payload["data"]["overview"], payload["data"]["levels"] = facts(data)
             plan = saved["plan"]
+            payload["needs"] = needs.data_needs(
+                payload["data"]["overview"], plan["measures"] if plan else [], saved["own_fee"], saved["tariff"]["fee"])
+            payload["insights"] = insights.build(data, project.tariff)
+            after = None
             if plan:
                 tariff = project.tariff
                 measures = [
                     {**m, "result": None if m["type"] == "advice" else analysis.evaluate(data, tariff, [m])}
                     for m in plan["measures"]
                 ]
-                chosen = [m for m in plan["measures"] if m["id"] in saved["selected"] and m["type"] != "advice"]
+                chosen = [m for m in countable(plan["measures"]) if m["id"] in saved["selected"]]
+                combined = analysis.evaluate(data, tariff, chosen)
+                after = combined["months"] if chosen else None
                 payload["plan"] = {
+                    **NO_REPORT,
                     **plan,
                     "measures": measures,
                     "selected": saved["selected"],
-                    "combined": analysis.evaluate(data, tariff, chosen),
+                    "combined": combined,
                 }
+                payload["local_grid"] = localgrid.picture(data, plan["measures"], saved["selected"])
+            payload["subscription"] = insights.subscription(payload["data"]["overview"]["months"], project.used_facts(), after)
             return payload
 
     # Plain `def` handlers run in a worker thread, so slow work does not block the server.
@@ -270,7 +313,7 @@ def create_app(project: Project | None = None, model: ai.Gemini | None = None, c
 
     @app.post("/api/files")
     async def upload(request: Request, filename: str):
-        too_large = "Filen är större än 200 MB."
+        too_large = "The file is larger than 200 MB."
         if int(request.headers.get("content-length") or 0) > importer.MAX_BYTES:
             raise HTTPException(413, too_large)
         content = bytearray()
@@ -284,6 +327,11 @@ def create_app(project: Project | None = None, model: ai.Gemini | None = None, c
     @app.post("/api/files/sample")
     def sample():
         project.load_sample()
+        return clean(state())
+
+    @app.post("/api/files/sandbox")
+    def sandbox():
+        project.load_sandbox()
         return clean(state())
 
     @app.delete("/api/files/{number}")
@@ -301,12 +349,12 @@ def create_app(project: Project | None = None, model: ai.Gemini | None = None, c
         project.file(number)
         data = project.parsed[number].data
         if data is None:
-            raise ValueError("Filen innehåller inga mätvärden")
+            raise ValueError("The file has no readings")
         version = project.version
         try:
             suggestion = claude.suggest(data)
         except interpret.ClaudeUnavailable as error:
-            raise HTTPException(503, f"Claude kunde inte användas ({error}). Välj kolumn och enhet själv.")
+            raise HTTPException(503, f"Claude could not be used ({error}). Choose the column and unit yourself.")
         with project.lock:
             if project.version == version:
                 project.file(number)["suggestion"] = suggestion
@@ -318,7 +366,7 @@ def create_app(project: Project | None = None, model: ai.Gemini | None = None, c
         """Send the unread documents to the model. Only ever on the user's explicit request."""
         need_data()
         if not body.consent:
-            raise ValueError("Dokumenten skickas bara när ni säger till.")
+            raise ValueError("The documents are only sent when you say so.")
         with project.lock:
             version, materials = project.version, project.unread()
         readings: dict = {}
@@ -330,11 +378,11 @@ def create_app(project: Project | None = None, model: ai.Gemini | None = None, c
                 problem = str(error)
                 break
         if problem and not readings:
-            raise HTTPException(503, f"AI:n kunde inte läsa dokumenten ({problem}). Försök igen.")
+            raise HTTPException(503, f"The AI could not read the documents ({problem}). Try again.")
         with project.lock:
             if project.version == version and readings:
                 project.set_readings(readings)
-                project.state["problems"] = [f"Alla dokument hann inte läsas ({problem}). Försök igen."] if problem else []
+                project.state["problems"] = [f"Not all documents were read ({problem}). Try again."] if problem else []
                 project.save()
         return clean(state())
 
@@ -377,7 +425,7 @@ def create_app(project: Project | None = None, model: ai.Gemini | None = None, c
             interview = {**ai.ask_questions(model, summary, observations, found), "ai": True, "note": None}
         except ai.AIUnavailable as error:
             interview = {**ai.standard_questions(), "ai": False,
-                         "note": f"AI:n är inte tillgänglig ({error}). Det här är standardfrågor."}
+                         "note": f"The AI is not available ({error}). These are standard questions."}
         for number, question in enumerate(interview["questions"], 1):
             question["id"] = f"q{number}"
         with project.lock:
@@ -392,7 +440,7 @@ def create_app(project: Project | None = None, model: ai.Gemini | None = None, c
         version = project.version
         interview = project.state["interview"]
         if not interview:
-            raise ValueError("Skapa frågorna först")
+            raise ValueError("Create the questions first")
         answers = {k: v.strip()[:2000] for k, v in body.answers.items() if v.strip()}
         asked = [(q["question"], answers[q["id"]]) for q in interview["questions"] if q["id"] in answers]
         feedback = project.state["feedback"] + ([body.feedback.strip()] if body.feedback.strip() else [])
@@ -404,30 +452,65 @@ def create_app(project: Project | None = None, model: ai.Gemini | None = None, c
         outcomes = [] if not previous else [
             outcome(m, analysis.evaluate(data, project.tariff, [m])) for m in previous["measures"] if m["type"] != "advice"
         ]
+        tariff = project.tariff
+
+        def choose(measures: list[dict]) -> tuple[list[str], dict]:
+            ids = analysis.best_combination(data, tariff, countable(measures))
+            return ids, analysis.evaluate(data, tariff, [m for m in measures if m["id"] in ids])
+
         try:
-            plan = ai.make_plan(
-                model, summary, asked, feedback[-5:], [m["name"] for m in overview["machines"]], overview["peak_kw"],
-                outcomes, observations, found,
+            plan = agents.run(
+                model, summary=summary, observations=observations, facts=found, answers=asked, feedback=feedback[-5:],
+                machines=[m["name"] for m in overview["machines"]], peak_kw=overview["peak_kw"], outcomes=outcomes,
+                price=lambda m: analysis.evaluate(data, tariff, [m]), choose=choose,
             )
             plan.update(ai=True, note=None)
         except ai.AIUnavailable as error:
             if project.state["plan"] and project.state["plan"]["ai"]:
-                raise HTTPException(503, f"AI:n kunde inte nås ({error}). Det förra förslaget finns kvar.")
-            plan = {"summary": "", "measures": [], "open_questions": [], "ai": False,
-                    "note": f"AI:n kunde inte nås ({error}). Här visas bara det som går att räkna ut direkt ur datan."}
+                raise HTTPException(503, f"The AI could not be reached ({error}). The previous proposal is kept.")
+            plan = {"summary": "", "measures": [], "open_questions": [], **NO_REPORT, "ai": False,
+                    "note": f"The AI could not be reached ({error}). Only what can be calculated straight from the data is shown."}
         spoken = [answer for _, answer in asked] + feedback[-5:]
         every = {
-            **{o["id"]: {"text": o["text"], "from": "Er mätdata"} for o in observations},
+            **{o["id"]: {"text": o["text"], "from": o.get("from", "Your meter data")} for o in observations},
             **{f["id"]: {"text": f["statement"], "from": f["file"]} for f in found},
-            **{f"A{i}": {"text": text, "from": "Ert svar"} for i, text in enumerate(spoken, 1)},
+            **{f"A{i}": {"text": text, "from": "Your answer"} for i, text in enumerate(spoken, 1)},
         }
-        # what each measure rests on, kept as it was when the proposal was made
-        plan["sources"] = {key: every[key] for m in plan["measures"] for key in m["evidence"] if key in every}
+        # what each measure and conclusion rests on, kept as it was when the report was made
+        cited = [*plan["measures"], *(f for found_ in plan["findings"].values() for f in found_)]
+        plan["sources"] = {key: every[key] for item in cited for key in item["evidence"] if key in every}
         with project.lock:
             if project.version == version:
-                project.state.update(plan=plan, feedback=feedback,
-                                     selected=analysis.best_combination(data, project.tariff, plan["measures"]))
+                project.state.update(plan=plan, feedback=feedback, selected=choose(plan["measures"])[0])
                 project.save()
+        return clean(state())
+
+    @app.post("/api/answers")
+    def keep_answers(body: AnswersBody):
+        """Save what has been typed, before the user leaves the questions to add files. No AI call."""
+        need_data()
+        with project.lock:
+            known = {q["id"] for q in (project.state["interview"] or {}).get("questions", [])}
+            project.state["answers"] = {k: v.strip()[:2000] for k, v in body.answers.items() if k in known and v.strip()}
+            project.save()
+        return clean(state())
+
+    @app.post("/api/measures/power")
+    def measure_power(body: PowerBody):
+        """The user fills in the missing power; the program calculates. No AI call."""
+        data = need_confirmed()
+        with project.lock:
+            plan = project.state["plan"]
+            measure = next((m for m in plan["measures"] if m["id"] == body.id), None) if plan else None
+            if measure is None:
+                raise ValueError("That action no longer exists")
+            previous = measure.get("said")
+            said = ai.add_power(measure, body.kw, float(analysis.hourly(data)[data.total_column].max()))
+            # kept with the user's other remarks, so that the next proposal knows it too
+            project.state["feedback"] = [f for f in project.state["feedback"] if f != previous] + [said]
+            plan["sources"][f"K{measure['id']}"] = {"text": said, "from": "Your answer"}
+            project.state["selected"] = analysis.best_combination(data, project.tariff, countable(plan["measures"]))
+            project.save()
         return clean(state())
 
     @app.post("/api/select")
@@ -435,17 +518,20 @@ def create_app(project: Project | None = None, model: ai.Gemini | None = None, c
         need_confirmed()
         with project.lock:
             if not project.state["plan"]:
-                raise ValueError("Det finns inget förslag ännu")
-            known = {m["id"] for m in project.state["plan"]["measures"]}
+                raise ValueError("There is no proposal yet")
+            known = {m["id"] for m in project.state["plan"]["measures"] if not m.get("rejected")}
             project.state["selected"] = [i for i in body.selected if i in known]
             project.save()
         return clean(state())
+
+    # before the static files, which catch the rest
+    app.include_router(market_api.router(project, model, today))
 
     if (config.FRONTEND / "index.html").exists():
         app.mount("/", StaticFiles(directory=config.FRONTEND, html=True), name="web")
     else:
         @app.get("/")
         def not_built():
-            return JSONResponse({"detail": "Webbappen är inte byggd. Kör 'npm run build' i mappen frontend."})
+            return JSONResponse({"detail": "The web app is not built. Run 'npm run build' in the frontend folder."})
 
     return app
